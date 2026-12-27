@@ -26,6 +26,7 @@ your UniFi gear.
 | **OpenWrt**, other switches | Show and change: starting point | A virtual machine only | [switch](docs/switch.md#using-it-on-another-switch) |
 | **MikroTik**, RouterOS 7 | Show and change: starting point | Showing: real CRS304, CRS305, CRS309 and CRS326. Changing: a virtual switch only | [routeros](docs/routeros.md) |
 | **MikroTik**, SwOS Lite | Show and change: starting point | One real CSS610; changes on an unused port | [swos](docs/swos.md) |
+| **HomePlug** pair | Show only: experimental | NetComm NP511 replies replayed; controller untested | [homeplug](docs/homeplug.md) |
 | **TP-Link** Easy Smart | Show and change: starting point | One real TL-SG108PE; changes on an unused port | [tplink](docs/tplink.md) |
 | **Juniper** EX and QFX (ELS) | Show and change: starting point | A virtual switch only | [junos](docs/junos.md) |
 | **Brocade, Ruckus** ICX | Show and change: starting point | Showing: a real ICX7250. Changing: a simulated switch only, no report yet | [fastiron](docs/fastiron.md) |

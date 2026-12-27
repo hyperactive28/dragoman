@@ -797,6 +797,9 @@ def main():
     elif kind == "swos":
         from swos import SwosBackend
         ports = SwosBackend(STATE_DIR, mac=MAC)
+    elif kind == "homeplug":
+        from homeplug import HomePlugBackend
+        ports = HomePlugBackend(os.environ["PLC_SNAPSHOT"], os.environ["PLC_FIRST"], os.environ["PLC_SECOND"])
     elif kind == "tplink":
         from tplink import TplinkBackend
         ports = TplinkBackend(STATE_DIR, mac=MAC)

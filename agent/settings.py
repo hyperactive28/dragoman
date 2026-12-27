@@ -21,7 +21,7 @@ import portcfg
 
 EX_CONFIG = 78   # sysexits.h: configuration error
 # A variable with one of these prefixes that is not in SPEC is a typo or a leftover, never ignored silently.
-PREFIXES = ("DEVICE_", "CISCO_", "ROUTEROS_", "SWOS_", "TPLINK_", "HORACO_", "RTLP_", "JUNOS_", "FASTIRON_", "EDGESWITCH_", "SG350_", "SNMP_", "GS348T_", "CATALYST_", "EPC_", "CONTROLLER_", "HEARTBEAT_")
+PREFIXES = ("DEVICE_", "PLC_", "CISCO_", "ROUTEROS_", "SWOS_", "TPLINK_", "HORACO_", "RTLP_", "JUNOS_", "FASTIRON_", "EDGESWITCH_", "SG350_", "SNMP_", "GS348T_", "CATALYST_", "EPC_", "CONTROLLER_", "HEARTBEAT_")
 
 
 class Setting(NamedTuple):
@@ -166,8 +166,8 @@ SPEC = [
     Setting("STATE_DIR", "/state", "all", None,
             "Where the agent keeps its key, the controller's config texts, its message log, the heartbeat and the "
             "switch's pinned identity. Mount a volume here; it must be writable by the container's user (uid 1000)."),
-    Setting("DEVICE_BACKEND", "sim", "all", choice("sim", "cisco", "routeros", "swos", "tplink", "horaco", "rtlplayground", "junos", "fastiron", "edgeswitch", "sg350", "snmp", "engenius"),
-            "`sim` (a simulated switch with made-up traffic), `cisco` (a Catalyst, `docs/cisco.md`), `routeros` (a "
+    Setting("DEVICE_BACKEND", "sim", "all", choice("sim", "cisco", "routeros", "swos", "tplink", "horaco", "rtlplayground", "junos", "fastiron", "edgeswitch", "sg350", "snmp", "engenius", "homeplug"),
+            "`homeplug` (read-only powerline pair, `docs/homeplug.md`), `sim` (a simulated switch with made-up traffic), `cisco` (a Catalyst, `docs/cisco.md`), `routeros` (a "
             "MikroTik, `docs/routeros.md`), `swos` (a MikroTik on SwOS Lite, `docs/swos.md`), "
             "`tplink` (a TP-Link Easy Smart, `docs/tplink.md`), `horaco` (a Horaco or the same switch under another brand, "
             "`docs/horaco.md`), `rtlplayground` (an RTL8372 or RTL8373 switch on RTLPlayground, `docs/rtlplayground.md`), "
@@ -349,6 +349,9 @@ SPEC = [
     Setting("SWOS_PROTECT", None, "swos", port_numbers,
             "Ports the agent must never change, e.g. `3,5-7`: a config that would change anything on one is refused whole "
             "(`docs/swos.md`, \"Where the agent may run\").", empty_ok=True),
+    Setting("PLC_SNAPSHOT", None, "homeplug", None, "Read-only path to a fresh `plctool -m` snapshot.", required=True),
+    Setting("PLC_FIRST", None, "homeplug", mac, "First adapter MAC (logical port 1).", required=True),
+    Setting("PLC_SECOND", None, "homeplug", mac, "Second adapter MAC (logical port 2).", required=True),
     # TP-Link Easy Smart backend
     Setting("TPLINK_HOST", None, "tplink", host, "The switch's management address.", required=True),
     Setting("TPLINK_PORT", "80", "tplink", integer(1, 65535), "The port of its web page (HTTP only)."),
@@ -557,7 +560,7 @@ SPEC = [
 ]
 
 BY_NAME = {s.name: s for s in SPEC}
-SCOPES = {"all": "all", "real": "all but sim", "sim": "sim", "cisco": "cisco", "routeros": "routeros",
+SCOPES = {"all": "all", "real": "all but sim", "sim": "sim", "homeplug": "homeplug", "cisco": "cisco", "routeros": "routeros",
           "swos": "swos", "tplink": "tplink", "horaco": "horaco", "rtlplayground": "rtlplayground", "junos": "junos", "fastiron": "fastiron", "edgeswitch": "edgeswitch", "sg350": "sg350",
           "snmp": "snmp", "engenius": "engenius", "image": "health check"}
 
