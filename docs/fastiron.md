@@ -1,7 +1,7 @@
 # Brocade and Ruckus ICX backend (FastIron)
 
-> **Warning: we have no report of writing to a real switch yet.** Showing runs on one, an ICX7250-24P on FastIron 08.0.95 (#57); we ran changing only
-> against a simulated one. It changes nothing until you set `FASTIRON_APPLY=1`, and then only on 08.0.95. Read "Trying it safely" before
+> **Showing works on a real switch, an ICX7250-24P on FastIron 08.0.95 (#57), the only one we have a report of. Changing is a starting point: we have
+> no report of it on a real switch yet**, and ran it only against a simulated one. It changes nothing until you set `FASTIRON_APPLY=1`, and then only on 08.0.95. Read "Trying it safely" before
 > you do. If you have another ICX, a report of what it shows is what it needs next.
 
 `DEVICE_BACKEND=fastiron` puts a Brocade or Ruckus ICX behind the UniFi controller, over SSH. It is meant for the ICX6430, 6450 and 6610 on 08.0.30, which have no API, as much as for the

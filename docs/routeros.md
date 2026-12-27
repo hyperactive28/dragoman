@@ -1,6 +1,6 @@
 # MikroTik backend
 
-> **A starting point: reading is proven on physical switches, writing on a virtual MikroTik only.** A CRS326-24S+2Q+
+> **Showing works on physical switches. Changing is a starting point, run on a virtual MikroTik only.** A CRS326-24S+2Q+
 > (RouterOS 7.25.2) runs it with `ROUTEROS_READ_ONLY=1` on a UDM Beast (Network 10.5.67), and so do a CRS304, two CRS305
 > and a CRS309 on a UDM Pro (Network 11.1.61). Everything that changes the
 > switch ran against a CHR (RouterOS 7.25.3) and a UniFi Network 10.6.109 lab controller. Start read-only or in dry run, on

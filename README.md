@@ -18,24 +18,24 @@ your UniFi gear.
 
 ## Does it work with my switch?
 
-| Switch | What it can do | Reported or tested on | Guide |
-|---|---|---|---|
-| **Cisco Catalyst 3850** | Show and change: **working** | Two real switches, one carrying production traffic | [cisco](docs/cisco.md) |
-| **Cisco Catalyst 3650** | Show and change: starting point | No report yet; same software as the 3850 | [cisco](docs/cisco.md#catalyst-3650) |
-| **OpenWrt**, Realtek RTL9302D | Show and change: **working** | One real switch, in daily use | [switch](docs/switch.md) |
-| **OpenWrt**, other switches | Show and change: starting point | A virtual machine only | [switch](docs/switch.md#using-it-on-another-switch) |
-| **MikroTik**, RouterOS 7 | Show and change: starting point | Showing: real CRS304, CRS305, CRS309 and CRS326. Changing: a virtual switch only | [routeros](docs/routeros.md) |
-| **MikroTik**, SwOS Lite | Show and change: starting point | One real CSS610; changes on an unused port | [swos](docs/swos.md) |
-| **TP-Link** Easy Smart | Show and change: starting point | One real TL-SG108PE; changes on an unused port | [tplink](docs/tplink.md) |
-| **Juniper** EX and QFX (ELS) | Show and change: starting point | A virtual switch only | [junos](docs/junos.md) |
-| **Brocade, Ruckus** ICX | Show and change: starting point | Showing: a real ICX7250. Changing: a simulated switch only, no report yet | [fastiron](docs/fastiron.md) |
-| **RTLPlayground** (RTL8372/RTL8373) | Show and change: starting point | Showing: two real POE-2G040210GSM (PoE needs PR #1116). Changing: mock only | [rtlplayground](docs/rtlplayground.md) |
-| **Ubiquiti EdgeSwitch** | Show and change: starting point | One real ES-16-XG: showing, VLANs and most port settings | [edgeswitch](docs/edgeswitch.md) |
-| **Cisco SG350**, 350 and 550 series | Show and change: starting point | A simulated switch only; no report yet | [sg350](docs/sg350.md) |
-| **Horaco**, Sodola, keepLINK and similar 2.5G | Show and change: starting point | Showing: a real HC-SWTGW218AS. Changing: the makers' firmware in an emulator only | [horaco](docs/horaco.md) |
-| **TP-Link Omada, Netgear**, others with SNMP | Show only: starting point | Two real Netgear GS348T; no report from a TP-Link yet | [snmp](docs/snmp.md) |
-| **Older Cisco Catalysts** with classic IOS: 2960, 3560, 3750 | Show: starting point. Change: new, off by default | Showing: a real 3560V2 and three 2960-X. Changing: one real 2960-X (VLANs, tagging, names) | [snmp](docs/snmp.md#classic-ios), [changing it](docs/catalyst-snmp.md) |
-| **EnGenius Private Cloud (EPC)** APs | Show only: starting point | Four real APs (EWS356-FIT, EWS276-FIT) on EPC 1.8.8 and a UCG Fiber | [engenius](docs/engenius.md) |
+| Switch | Show | Change | Reported or tested on | Guide |
+|---|---|---|---|---|
+| **Cisco Catalyst 3850** | **Working** | **Working** | Two real switches, one carrying production traffic | [cisco](docs/cisco.md) |
+| **Cisco Catalyst 3650** | Starting point | Starting point | No report yet; same software as the 3850 | [cisco](docs/cisco.md#catalyst-3650) |
+| **OpenWrt**, Realtek RTL9302D | **Working** | **Working** | One real switch, in daily use | [switch](docs/switch.md) |
+| **OpenWrt**, other switches | Starting point | Starting point | A virtual machine only | [switch](docs/switch.md#using-it-on-another-switch) |
+| **MikroTik**, RouterOS 7 | **Working** | Starting point | Showing: real CRS304, CRS305, CRS309 and CRS326. Changing: a virtual switch only | [routeros](docs/routeros.md) |
+| **MikroTik**, SwOS Lite | Starting point | Starting point | One real CSS610; changes on an unused port | [swos](docs/swos.md) |
+| **TP-Link** Easy Smart | Starting point | Starting point | One real TL-SG108PE; changes on an unused port | [tplink](docs/tplink.md) |
+| **Juniper** EX and QFX (ELS) | Starting point | Starting point | A virtual switch only | [junos](docs/junos.md) |
+| **Brocade, Ruckus** ICX | **Working** | Starting point | Showing: a real ICX7250. Changing: a simulated switch only, no report yet | [fastiron](docs/fastiron.md) |
+| **RTLPlayground** (RTL8372/RTL8373) | Starting point | Starting point | Showing: two real POE-2G040210GSM (PoE needs PR #1116). Changing: mock only | [rtlplayground](docs/rtlplayground.md) |
+| **Ubiquiti EdgeSwitch** | Starting point | Starting point | One real ES-16-XG: showing, VLANs and most port settings | [edgeswitch](docs/edgeswitch.md) |
+| **Cisco SG350**, 350 and 550 series | Starting point | Starting point | A simulated switch only; no report yet | [sg350](docs/sg350.md) |
+| **Horaco**, Sodola, keepLINK and similar 2.5G | Starting point | Starting point | Showing: a real HC-SWTGW218AS. Changing: the makers' firmware in an emulator only | [horaco](docs/horaco.md) |
+| **TP-Link Omada, Netgear**, others with SNMP | Starting point | No, except a [GS348T](docs/gs348t.md) as an option | Two real Netgear GS348T; no report from a TP-Link yet | [snmp](docs/snmp.md) |
+| **Older Cisco Catalysts** with classic IOS: 2960, 3560, 3750 | **Working** | Option, off by default: starting point | Showing: a real 3560V2 and three 2960-X. Changing: one real 2960-X (VLANs, tagging, names) | [snmp](docs/snmp.md#classic-ios), [changing it](docs/catalyst-snmp.md) |
+| **EnGenius Private Cloud (EPC)** APs | Starting point | No | Four real APs (EWS356-FIT, EWS276-FIT) on EPC 1.8.8 and a UCG Fiber | [engenius](docs/engenius.md) |
 
 **Have a Cisco SG350, a Catalyst 3650, or an older Catalyst you want to change from UniFi? Testers wanted.** They are new in 0.23.0. We have no report from a real SG350 or 3650 yet, and
 one of changing an older Catalyst. Nothing is changed until you turn that on, so start by only looking, and send a [hardware report](https://github.com/wmcparla/dragoman/issues/new?template=hardware-report.md).
@@ -48,9 +48,10 @@ address, port on or off, speed and storm limits, isolation and a mirror from it.
 
 - **Reported or tested on** is what we know of. Others run dragoman without telling us, so "no report yet" does not mean that nobody has tried it. If yours works,
   or doesn't, [tell us](https://github.com/wmcparla/dragoman/issues/new?template=hardware-report.md).
+- **Show** is what UniFi displays: ports, links, speeds, traffic and clients. **Change** is what you set in UniFi reaching the switch.
 - **Working** means used on a real network. Each guide says what was proven and what was not.
-- **Starting point** means expect rough edges and missing features. Don't put one on a network you need.
-- **Show only** means nothing you set in UniFi reaches the switch, even though UniFi shows the setting as applied.
+- **Starting point** means expect rough edges and missing features. Under Change, it also means: leave changes off on a network you need.
+- **No** under Change means nothing you set in UniFi reaches the switch, even though UniFi shows the setting as applied. That is also so on any other switch until you turn changes on.
 
 Not listed? See [Help wanted](#help-wanted).
 

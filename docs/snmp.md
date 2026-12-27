@@ -1,6 +1,6 @@
 # SNMP backend: TP-Link Omada, Netgear and others
 
-> **Read-only by default, and a starting point.** It shows a switch in the UniFi controller; it changes one only as an option, on two kinds of switch ("Why it does not write"). It has
+> **Read-only by default. Showing works on older Cisco Catalysts with classic IOS; on every other switch it is a starting point.** It shows a switch in the UniFi controller; it changes one only as an option, on two kinds of switch ("Why it does not write"). It has
 > shown two real Netgear GS348T (issue #109), a Cisco Catalyst 3560V2 (issue #139) and a 2960-X (issue #146). **We have no report from a TP-Link or another Netgear
 > model yet**: it is built on the standard tables their documents list. Try it and report what you see; with a read-only community it cannot harm the
 > switch.

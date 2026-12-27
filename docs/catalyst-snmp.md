@@ -1,6 +1,6 @@
 # Older Cisco Catalysts: changing one from UniFi
 
-> **New and off by default.** It was written from Cisco's MIB documents. We have one report from a real switch, a 2960-X: VLANs, tagging and names worked.
+> **A starting point, new and off by default.** Showing one works (`docs/snmp.md`); this page is about changing it. It was written from Cisco's MIB documents. We have one report from a real switch, a 2960-X: VLANs, tagging and names worked.
 > Try it on ports you can do without, and have another way into the switch, such as its console port.
 
 The `snmp` backend (`docs/snmp.md`) only shows a switch. With `CATALYST_CONTROL=1` the controller can also change a Catalyst 2960, 3560 or 3750
