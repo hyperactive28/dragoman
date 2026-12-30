@@ -32,7 +32,7 @@ your UniFi gear.
 | **Horaco**, Sodola, keepLINK and similar 2.5G | **Working** | **Working** | An HC-SWTGW218AS, VLANs changed on it; a GoodTop GT-ST018M, shown; other settings and models simulated only | [horaco](docs/horaco.md) |
 | **MikroTik**, RouterOS 7 | **Working** | Starting point | CRS304, CRS305, CRS309, CRS326; one VLAN change, on an RB951G | [routeros](docs/routeros.md) |
 | **MikroTik**, SwOS Lite | **Working** | Starting point | A CSS610; changes on an unused port | [swos](docs/swos.md) |
-| **HomePlug** powerline pair *(next release)* | Starting point | No | Two NetComm NP511 adapters | [homeplug](docs/homeplug.md) |
+| **HomePlug** powerline pair *(next release)* | Starting point | No | Two NetComm NP511 adapters, their readings replayed; the powerline rates are only in the agent's log, not in UniFi | [homeplug](docs/homeplug.md) |
 | **TP-Link** Easy Smart | **Working** | Starting point | Two TL-SG108PE and a TL-SG108E; changes on an unused port | [tplink](docs/tplink.md) |
 | **Brocade, Ruckus** ICX | **Working** | Starting point | An ICX7250; changes simulated only | [fastiron](docs/fastiron.md) |
 | **RTLPlayground** (RTL8372, RTL8373) | **Working** | Starting point | Two POE-2G040210GSM; changes simulated only | [rtlplayground](docs/rtlplayground.md) |
