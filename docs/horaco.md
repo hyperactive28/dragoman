@@ -1,9 +1,9 @@
 # Horaco backend (web-managed 2.5G switches with an RTL8372 or RTL8373)
 
-> **Showing works, and so does changing VLANs, on a real HC-SWTGW218AS** with firmware V1.9.1 (issue #93). Showing also
-> works on a real GoodTop GT-ST018M with V200.1.8 (issue #230), where a port was switched off and on. **Everything else it sets, and every
-> other model and firmware, has run on simulated switches only.**
-> Reading and writing ran against six of the vendors' own firmwares in an emulator ("Proven, and not"). It changes nothing until you
+> **Showing works, and so does changing VLANs, on real switches:** an HC-SWTGW218AS with firmware V1.9.1 (issue #93) and a
+> GoodTop GT-ST018M with V200.1.8 (issue #230; VLANs changed on an unused port, then a power cut). **Everything else it sets,
+> and every other model and firmware, has run on simulated switches only.**
+> Reading and writing also ran against six of the vendors' own firmwares in an emulator ("Proven, and not"). It changes nothing until you
 > set `HORACO_APPLY=1`. Read "Trying it safely" before you do. If you own one of these switches, a report from another model or firmware is what it needs next.
 
 `DEVICE_BACKEND=horaco` puts one of the small web-managed 2.5G switches behind the UniFi controller, through its web pages: most have
@@ -61,6 +61,7 @@ into read-only, and the log says so.
 | RTL8373 (what V1.9.1 shows when no model name is stored; also the Hasivo PoE firmware) | V1.9.1 | 9 |
 | HC-SWTGW218AS | V200.1.16 | 9 |
 | ZX310S-4T2XH, RTL8372 (the same firmware without a stored name) | V200.2.5 | 6 |
+| GT-ST018M (GoodTop) | V200.1.8 | 9 |
 
 ## Where the agent may run
 
@@ -240,11 +241,18 @@ Later that day, with only ports 7 to 9 in `HORACO_PROTECT`, a VLAN was tagged in
 off again: one form each time, read back, and saved 10 seconds after the config came. Only that port changed, and at the end it was as before. The
 UPS answered every ping while the VLAN was tagged; it was not pinged during the changes themselves.
 
-On a second one, a GoodTop GT-ST018M on V200.1.8 with 8 + 1 ports (issue #230, 2026-12-29; dragoman 0.24.0-rc.2, UniFi Network 10.6.111):
-adopted, and the links, speeds and counters of all nine ports, the uplink and the access points behind two ports were read. This took a
-fix: it lists its own MAC address on a port `CPU`, which the agent did not know. With the model added to the tested ones in its
-owner's copy, a port without a link was switched off and on again in UniFi: one form each time, read back and saved. No VLAN was
-changed, so it is not in the table of switches the agent writes to.
+On a second one, a GoodTop GT-ST018M on V200.1.8 with 8 + 1 ports (issue #230, 2026-12-29; dragoman 0.24.0-rc.2 and 0.25.0,
+UniFi Network 10.6.111): adopted, and the links, speeds and counters of all nine ports, the uplink and the access points behind
+two ports were read. This took a fix: it lists its own MAC address on a port `CPU`, which the agent did not know. A port without a link
+was switched off and on again in UniFi: one form each time, read back and saved.
+
+With `HORACO_APPLY=1`, `HORACO_PROTECT=2-9`, and ports 2-9 set in UniFi to native VLAN 1 with tagged VLANs blocked, VLANs were
+changed on the unused port 1: a dry run showed only VLAN 100 missing and port 1 moving from native VLAN 1 to 100 (two forms, nothing
+for the other ports); applied, read back and saved, port 1 was Access VLAN 100 and ports 2-9 Access VLAN 1. Then VLAN 101 was added
+and tagged on port 1 (two forms; port 1 Trunk, native 100, trunk VLAN 100-101), read back and saved. A power cut while in that state
+kept VLANs 1, 100 and 101 and port 1 as it was. Port 1 was put back to Access VLAN 1 and the same push removed VLANs 100 and 101
+(three forms), read back and saved. The test networks were deleted in UniFi, `port_overrides` returned to empty, and the switch
+ended with VLAN 1 only and all nine ports Access VLAN 1. No traffic was sent through the test VLANs, and port 1 had no link.
 
 Its owner also found that it passes LLDP on from port to port. An access point behind it then hears the gateway's LLDP, and UniFi draws
 the access point on the gateway's port.
@@ -262,9 +270,9 @@ What the pages mean was first read from [terraform-provider-hrui](https://github
 
 Not proven:
 
-- on a physical switch: a new untagged VLAN on a port with a link, a port with a link switched off, a power cut before or after the save, and what is
+- on a physical switch: a new untagged VLAN on a port with a link, a port with a link switched off, a power cut before the save, and what is
   under "More on V1.9.1";
-- changing VLANs on a physical switch with firmware V200.x, and reading any but V200.1.8;
+- reading any physical firmware but V1.9.1 and V200.1.8;
 - that traffic is separated, or passes in a tagged VLAN: the settings were read back, and no frames were sent through the ports to check them;
 - a 5G link, a 10G link on a copper port, counters above 32 bits, other controller versions;
 - an aggregation whose other end answers with LACP: the emulator has no other end, so the form for bundled ports ran on a static one;

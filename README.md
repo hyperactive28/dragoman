@@ -29,7 +29,7 @@ your UniFi gear.
 | **OpenWrt**, Realtek RTL9302D | **Working** | **Working** | One switch, in daily use | [switch](docs/switch.md) |
 | **MikroTik**, full SwOS (CRS3xx, CSS3xx) | **Working** | **Working** | A CRS328-24P-4S+ running a home network | [swos_full](docs/swos_full.md) |
 | **Ubiquiti EdgeSwitch** | **Working** | **Working** | An ES-16-XG | [edgeswitch](docs/edgeswitch.md) |
-| **Horaco**, Sodola, keepLINK and similar 2.5G | **Working** | **Working** | An HC-SWTGW218AS, VLANs changed on it; a GoodTop GT-ST018M, shown; other settings and models simulated only | [horaco](docs/horaco.md) |
+| **Horaco**, Sodola, keepLINK and similar 2.5G | **Working** | **Working** | An HC-SWTGW218AS and a GoodTop GT-ST018M, VLANs changed on both (power cut on the GoodTop); other settings and models simulated only | [horaco](docs/horaco.md) |
 | **MikroTik**, RouterOS 7 | **Working** | Starting point | CRS304, CRS305, CRS309, CRS326; one VLAN change, on an RB951G | [routeros](docs/routeros.md) |
 | **MikroTik**, SwOS Lite | **Working** | Starting point | A CSS610; changes on an unused port | [swos](docs/swos.md) |
 | **HomePlug** powerline pair *(next release)* | Starting point | No | Two NetComm NP511 adapters, their readings replayed; the powerline rates are only in the agent's log, not in UniFi | [homeplug](docs/homeplug.md) |

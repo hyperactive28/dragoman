@@ -1,6 +1,8 @@
-"""Reading with the Horaco backend (agent/horaco.py, docs/horaco.md); writing is in test_horaco_write.py. The fixtures are pages of the vendors' own firmware (V1.9.1,
-V200.1.16 and, for hybrid ports, V200.2.5) run in the rtl51 emulator, without their scripts and styles and with made-up
-addresses. The switch is a small web server that serves them and asks for a login as each generation does."""
+"""Reading with the Horaco backend (agent/horaco.py, docs/horaco.md); writing is in test_horaco_write.py. Most fixtures are pages of the vendors' own firmware
+(V1.9.1, V200.1.16 and, for hybrid ports, V200.2.5) run in the rtl51 emulator, without their scripts and styles and with made-up
+addresses. The `goodtop-*` pages are from a real GoodTop GT-ST018M on V200.1.8, without their scripts and stylesheet links
+and with MAC and IP addresses replaced by documentation values (issue #230). The switch is a small web server that serves them and
+asks for a login as each generation does."""
 import contextlib
 import http.server
 import os
@@ -90,6 +92,25 @@ class Parsing(unittest.TestCase):
                 self.assertEqual(horaco.macs_of(got), horaco.macs_of(page("v200-macs")))
             else:
                 self.assertRaises(ValueError, horaco.macs_of, got)
+
+    def test_goodtop_pages(self):
+        """The pages of a real GoodTop GT-ST018M on V200.1.8 (issue #230), including its own MAC on port CPU."""
+        info = horaco.facts(page("goodtop-info"))
+        self.assertEqual((info["Device Model"], info["Firmware Version"]), ("GT-ST018M", "V200.1.8"))
+        ports = horaco.ports_of(page("goodtop-port"))
+        self.assertEqual(sorted(ports), list(range(1, 10)))
+        self.assertEqual(horaco.cages(page("goodtop-port")), {9})
+        self.assertEqual(horaco.stats_of(page("goodtop-stats"))[8][1],
+                         {"tx_packets": 4631367, "rx_packets": 6737506, "tx_bytes": 2065451077, "rx_bytes": 8495280461})
+        self.assertEqual(horaco.trunks(page("goodtop-trunks")), {})
+        got = config("goodtop", 9)
+        self.assertEqual(got.vlans, {1})
+        for p in got.ports.values():
+            self.assertEqual((p.enabled, p.native, set(p.tagged), p.odd), (True, 1, set(), ""))
+        macs = horaco.macs_of(page("goodtop-macs"))       # the CPU row is left out
+        self.assertEqual({k: len(v) for k, v in macs.items()}, {4: 1, 5: 1, 7: 2, 8: 5})
+        self.assertEqual(macs[4][0]["mac"], "02:00:00:00:01:01")
+        self.assertEqual(horaco.more_macs(text("goodtop-macs"), 1), {"pageidx": 2, "cmd": "goto"})
 
     def test_a_hostile_page(self):
         # Reported by @NurstarK from an AI scan of the source: a range filled the memory, a page of "/<" held the agent for hours.

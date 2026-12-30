@@ -43,11 +43,12 @@ MAX_VLANS = 32           # VLAN 1 included
 STATS, VLANS, PVIDS = "port.cgi?page=stats", "vlan.cgi?page=static", "vlan.cgi?page=port_based"
 TRUNKS, MACS, RESTART = "trunk.cgi?page=group", "mac.cgi?page=fwd_tbl", "reboot.cgi"
 DELETE, SAVE = "vlan.cgi?page=getRmvVlanEntry", "save.cgi"
-# (Device Model, Firmware Version, ports) that writing was tested on, in the emulator. An update file run there has no
-# model name and shows the chip's, so the name the vendor gives that file is listed next to it.
-# The HC-SWTGW218AS on V1.9.1 is the ZX file with that name stored.
+# (Device Model, Firmware Version, ports) that writing was tested on. All but the GT-ST018M ran in the emulator; that one
+# was tested on a real switch (issue #230). An update file run there has no model name and shows the chip's, so the name
+# the vendor gives that file is listed next to it. The HC-SWTGW218AS on V1.9.1 is the ZX file with that name stored.
 TESTED = {("ZX-SWTGW218AS", "V1.9", 9), ("ZX-SWTG124AS", "V1.9", 6), ("ZX-SWTGW218AS", "V1.9.1", 9), ("RTL8373", "V1.9.1", 9),
-          ("HC-SWTGW218AS", "V1.9.1", 9), ("HC-SWTGW218AS", "V200.1.16", 9), ("ZX310S-4T2XH", "V200.2.5", 6), ("RTL8372", "V200.2.5", 6)}
+          ("HC-SWTGW218AS", "V1.9.1", 9), ("HC-SWTGW218AS", "V200.1.16", 9), ("ZX310S-4T2XH", "V200.2.5", 6), ("RTL8372", "V200.2.5", 6),
+          ("GT-ST018M", "V200.1.8", 9)}
 # What the Port Setting page shows, as the form's values. Switching a port on or off sends its speed along.
 V1_SPEEDS = {"auto": 0, "10half": 1, "10full": 2, "100half": 3, "100full": 4, "1000full": 5, "2.5gfull": 6, "10gfull": 8}
 ROLES = {"root", "designated", "alternate", "backup"}
