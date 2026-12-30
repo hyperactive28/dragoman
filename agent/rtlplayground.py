@@ -41,6 +41,8 @@ class RtlPlaygroundBackend(polled.PolledBackend):
         self._poe_status = {}
         self._poe_budget = 0
         self._live = None            # read_config()'s last answer
+        self._members = {}           # and the real members of its VLANs
+        self._sent = {}              # {VLAN: members} that push() or its undo wrote, while it reads them back
         self._sfp_ports = self._up = frozenset()
         self._mgmt_vlan = 1
         self._port_ids = []
@@ -96,6 +98,12 @@ class RtlPlaygroundBackend(polled.PolledBackend):
         return rows, client_mod.parse_system_info(info), [], client_mod.parse_environment(info)
 
     def read_config(self):
+        try:
+            return self._read_config()
+        except (AttributeError, LookupError, TypeError, OverflowError, RecursionError) as exc:   # push() must get to its undo
+            raise ValueError(f"an answer this backend does not know ({type(exc).__name__}: {exc})") from None
+
+    def _read_config(self):
         ports = self.client.ports()
         self._up = client_mod.ports_up(self.client.traffic())
         vlanlist = self.client.vlanlist()
@@ -108,12 +116,24 @@ class RtlPlaygroundBackend(polled.PolledBackend):
             vid = int(v["id"])
             vlans_by_id[vid] = self.client.vlan(vid)
         cfg = client_mod.parse_config(ports, vlanlist, vlans_by_id)
+        self._members = client_mod.vlan_members(vlans_by_id)
         if self.poe_enabled:
             cfg = cfg._replace(ports={i: p._replace(poe=self._poe_status[i]["poe_mode"] == "auto" if i in self._poe_status else None)
                                       for i, p in cfg.ports.items()})
         self._live = cfg
         self._found(sorted(cfg.ports))
         return cfg
+
+    def differences(self, want, live):
+        """And the VLANs just written whose members are others than sent, which `live` may not show. Only those: a port that was in two
+        untagged VLANs before the agent came is no reason to change the switch."""
+        out = super().differences(want, live)
+        for vid, sent in sorted(self._sent.items()):
+            has = self._members.get(vid)
+            if has != sent:
+                has, sent = ("no such VLAN" if m is None else " ".join(m) or "none" for m in (has, sent))
+                out.append((f"VLAN {vid}", f"members {has} -> {sent}", False))
+        return out
 
     def fit(self, want, notes):
         """Drop settings RTLPlayground does not manage so comparisons stay honest (no false 'applied')."""
@@ -167,6 +187,7 @@ class RtlPlaygroundBackend(polled.PolledBackend):
             protect=self.protect,
             mgmt_vlan=self._mgmt_vlan,
             sfp_ports=self._sfp_ports,
+            members=self._members,
         )
 
     def _reconcile(self, drift=False):
@@ -197,6 +218,14 @@ class RtlPlaygroundBackend(polled.PolledBackend):
             return False
         if not cmds:
             return True
+        self._sent = client_mod.written_vlans(cmds)
+        before = {vid: self._members.get(vid) for vid in self._sent}
+        try:
+            return self._push(want, live, cmds, before)
+        finally:
+            self._sent = {}
+
+    def _push(self, want, live, cmds, before):
         try:
             self._run(cmds)
             left = self.differs(want, CONFIRM)
@@ -205,22 +234,26 @@ class RtlPlaygroundBackend(polled.PolledBackend):
         if not left:
             return True
         log.info("rtlplayground: NOT CONFIRMED on %s (%s); putting the old settings back", self.host, left)
-        return self._undo(live)
+        self._sent = before
+        return self._undo(live, before)
 
     def _run(self, cmds):
         for c in cmds:
             log.info("rtlplayground: running: %s", c)
             self.client.run_cmd(c)
 
-    def _undo(self, before):
-        """False once the switch runs its settings from before the push again, None when that is not known."""
+    def _undo(self, before, vlans):
+        """False once the switch runs its settings from before the push again, None when that is not known. `vlans`: the members
+        that the VLANs it wrote had."""
+        stays = []
         for _ in range(UNDO_TRIES):   # planned from what the switch runs now, so it can start over
             try:
                 # Without the uplink and RTLP_PROTECT: they keep ports as they were, and this puts them back.
                 cmds, refusals = client_mod.plan_commands(before, self.read_config(), mgmt_vlan=self._mgmt_vlan,
-                                                          sfp_ports=self._sfp_ports)
+                                                          sfp_ports=self._sfp_ports, undo=vlans)
+                stays = refusals or stays   # the next try may not see it any more, once a VLAN is deleted
                 self._run(cmds)
-                left = "; ".join(refusals) or self.differs(before, CONFIRM)
+                left = "; ".join(stays) or self.differs(before, CONFIRM)
                 break
             except polled.ERRORS as exc:
                 left = str(exc)
@@ -250,6 +283,9 @@ class RtlPlaygroundBackend(polled.PolledBackend):
         if port == self.uplink or port in self.protect:
             log.info("rtlplayground: refusing PoE power-cycle on port %d: it is %s", port,
                      "the uplink" if port == self.uplink else "in RTLP_PROTECT")
+            return False
+        if self.first.held:
+            log.info("rtlplayground: refusing PoE power-cycle on port %d: the first config is held", port)
             return False
         self.client.run_cmd(f"poe port {port} reset")
         self._read_poe()

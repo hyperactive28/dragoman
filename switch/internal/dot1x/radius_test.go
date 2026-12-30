@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -210,9 +211,39 @@ func FuzzFrames(f *testing.F) {
 	own := mac{2, 0, 0, 0, 0, 1}
 	f.Add(frame(own, mac{2, 0, 0, 0, 0, 9}, []byte{eapResponse, 1, 0, 6, eapIdentity, 'a'}))
 	f.Fuzz(func(t *testing.T, b []byte) {
-		if m, e, ok := parseEAPOL(b, own); ok && (!m.station() || m == own || e.Type == eapolEAP && (len(e.EAP) < 5 || len(e.EAP) > eapMax || e.EAP[0] != eapResponse)) {
+		if m, e, ok := parseEAPOL(b, own); ok && (!m.station() || e.Type == eapolEAP && (len(e.EAP) < 5 || len(e.EAP) > eapMax || e.EAP[0] != eapResponse)) {
 			t.Errorf("% x: %v %+v", b, m, e)
 		}
 		_, _ = decode(b, 1, [16]byte{}, secret)
 	})
+}
+
+func TestTheUserNamesInAnAnswer(t *testing.T) {
+	req, auth, err := encode(request{User: "anonymous", EAP: identityRequest(1)}, 7, secret, netip.MustParseAddr("192.0.2.1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, names := range [][]string{nil, {""}, {"anonymous"}, {"anonymous", "", "alice\x00"}} {
+		var attrs []attribute
+		var want []string
+		for _, n := range names {
+			attrs = append(attrs, attribute{attrUserName, []byte(n)})
+			if n != "" {
+				want = append(want, n)
+			}
+		}
+		if got, err := decode(reply(req, accessAccept, secret, attrs...), 7, auth, secret); err != nil || !slices.Equal(got.Users, want) {
+			t.Errorf("%q: %q %v", names, got.Users, err)
+		}
+	}
+}
+
+func TestNamesThatCanBeReported(t *testing.T) {
+	long := strings.Repeat("n", 253)
+	for name, want := range map[string]string{"alice@example.org": "alice@example.org", `EXAMPLE\alice`: `EXAMPLE\alice`, " Jürgen 名 ": "Jürgen 名", long: long,
+		long + "n": "", "": "", "  ": "", "alice\n802.1X: lan1: let in": "", "alice\x00": "", "\x1b[2Jalice": "", "alice\u009b": "", "\u202eecila": "", "al\xffice": ""} {
+		if got := userName(name); got != want {
+			t.Errorf("%q: %q", name, got)
+		}
+	}
 }

@@ -1,13 +1,13 @@
 # SNMP backend: TP-Link Omada, Netgear and others
 
-> **Read-only by default, and a starting point.** It shows a switch in the UniFi controller; it changes one only as an option, on two kinds of switch ("Why it does not write"). It has
-> shown two real Netgear GS348T (issue #109), a Cisco Catalyst 3560V2 (issue #139) and a 2960-X (issue #146). **We have no report from a TP-Link or another Netgear
+> **Read-only by default. Showing works on older Cisco Catalysts with classic IOS; on every other switch it is a starting point.** It shows a switch in the UniFi controller; it changes one only as an option, on two kinds of switch ("Why it does not write"). It has
+> shown two real Netgear GS348T (issue #109), a Cisco Catalyst 3560V2 (issue #139), a 2960-X (issue #146) and a TP-Link T1500G-8T (issue #195). **We have no report from another TP-Link or Netgear
 > model yet**: it is built on the standard tables their documents list. Try it and report what you see; with a read-only community it cannot harm the
 > switch.
 
 `DEVICE_BACKEND=snmp` reads any managed switch that answers SNMPv2c with the standard MIBs: TP-Link Omada and JetStream,
 Netgear smart and fully managed models, and most others. Switches without SNMP do not work, Netgear's Plus series
-(GS105E, GS108E and the like) and TP-Link's Easy Smart series among them
+(GS105E, GS108E and the like; for a GS308Ev4 see `docs/netgear_web.md`) and TP-Link's Easy Smart series among them
 (the latter has a backend of its own, `docs/tplink.md`).
 
 ## Setting up the switch
@@ -24,6 +24,8 @@ that needs more than its port can give may do the same on other switches.
 
 ## Running it
 
+`examples/snmp.env` is a whole example:
+
     DEVICE_BACKEND=snmp
     DEVICE_MODEL=US24PRO2
     DEVICE_MODEL_DISPLAY=USW-Pro-24
@@ -35,8 +37,10 @@ that needs more than its port can give may do the same on other switches.
 
     snmp: UniFi port 1 is interface 49153 (gigabitEthernet 1/0/1)
 
-If that is not the order on the front of the switch, or a management port is in it, name the interfaces by number:
+VLAN interfaces are left out. If that is not the order on the front of the switch, or a management port is in it, name the interfaces by number:
 `SNMP_PORTS=49153-49176,49177-49178`. The other settings are in `docs/deploy.md`.
+
+When there are fewer ports than before, UniFi keeps showing the ones that are gone, empty. Forget the switch and adopt it again.
 
 ## What it shows
 
@@ -45,12 +49,21 @@ If that is not the order on the front of the switch, or a management port is in 
 | ports: link, speed, disabled, traffic, errors | IF-MIB |
 | clients per port and VLAN | Q-BRIDGE-MIB, else BRIDGE-MIB ("Classic IOS" below) |
 | spanning-tree state and cost | BRIDGE-MIB |
+| aggregated ports | IEEE8023-LAG-MIB, CISCO-PAGP-MIB |
 | neighbours in the topology | LLDP-MIB |
 | uptime | SNMPv2-MIB |
 | PoE, with `SNMP_POE=1` | POWER-ETHERNET-MIB, CISCO-POWER-ETHERNET-EXT-MIB |
 
-A table the switch does not have leaves its part empty. Temperature, CPU and duplex are not read. A port counts as
+A table the switch does not have leaves its part empty, also when the switch ignores the request instead of saying so; the log names
+that table once, and it is asked for again every 10 minutes. Cisco's tables are not asked for when the switch says it is another vendor's. Of a MAC table with more than 20,000 entries (one per VLAN on classic IOS)
+only about the first 20,000 are read, and the log says so. The tables of one read have four minutes together, and the MAC table
+gets no more than half of that: what is not read by then is left out, and said in the log. A switch that takes longer for the
+rest counts as one that does not answer. Temperature, CPU and duplex are not read. A port counts as
 SFP+ when it runs at 10G or its name says so.
+
+**Spanning tree shows "-" on a TP-Link?** Its web interface has two settings: one for the switch (Spanning Tree, STP Config) and a Status for
+each port (Port Config). A port whose Status is off takes no part, and the switch reports it as disabled. Turning it on can interrupt the
+network for up to about a minute.
 
 ## Classic IOS
 
@@ -59,13 +72,22 @@ For a Catalyst without IOS XE (2960, 2960-X, 3560, 3750). `snmp-server community
 - **Clients:** this IOS lists only VLAN 1's clients under the plain community, and those of VLAN 4 under `<name>@4`. The agent takes the VLANs
   from CISCO-VTP-MIB and reads each one; the switch accepts these names by itself. A VLAN that does not answer is logged and tried
   again after 10 minutes. With many VLANs they take turns, so a client can show up a little later.
-- **Not seen:** clients behind a port-channel. On an uplink that does not matter, but name the uplink with `SNMP_UPLINK`. Spanning-tree state is
+- **Port-channels** are shown as aggregated ports ("Link aggregation" below). Spanning-tree state is
   that of VLAN 1.
 - **Port VLANs:** read from Cisco's own tables (CISCO-VTP-MIB for trunks, CISCO-VLAN-MEMBERSHIP-MIB for access ports and their voice VLAN). UniFi
   shows them only when the agent may write them into the controller: set `CONTROLLER_URL` and a login ("The controller's settings"
   below). Without it UniFi shows its own default, every VLAN on every port, whatever the switch does. Each VLAN has to be a network in UniFi.
 - **`Fa0`**, the management port, is not mapped.
 - **UniFi access points** are placed by the same client tables, so one in another VLAN than 1 needs them read too.
+
+## Link aggregation
+
+Ports the switch has bundled (LACP, and on a Catalyst also a static or PAgP channel) are shown as an aggregation. UniFi cannot make, change or undo one
+on this backend.
+
+- The clients behind it are shown on its first port with a link.
+- As the uplink, name any of its ports in `SNMP_UPLINK`. While that one has no link, another port of the bundle counts.
+- A port that is set up for a bundle but not taken into it is shown as an ordinary port. `show etherchannel summary` says why.
 
 ## The switch's own MAC
 
@@ -130,17 +152,21 @@ reported by @AKASGamingYT in issue #139: the port map (48 ports and 4 SFP as `US
 spanning tree, uptime, the uplink found by itself, and the LLDP neighbours while LLDP was on. This IOS does not have the standard VLAN tables, so VLANs were
 not compared; Cisco's own tables are read since, not yet on this switch. The controller offered an update to 7.6.11.17272 until `DEVICE_VERSION` was set to that version.
 
-On a Cisco Catalyst WS-C2960X-48FPS-L (IOS 15.2(7)E14), reported by u/Traviscat on Reddit (issue #146): the port map, link, speed and the
-clients in VLAN 1. Reading the other VLANs, the ports' VLANs and reporting the switch's own MAC were
-added after that report, and have run on a simulated switch with lab controllers only (Network 10.6.109 and 11.1.65).
+On a Cisco Catalyst WS-C2960X-48FPS-L (IOS 15.2(7)E14), reported by u/Traviscat on Reddit (issue #146): the port map, link, speed, the
+clients in every VLAN, access points behind it in the right place in the topology, and a two-port LACP uplink shown as one (issue #169). The switch's own management address
+can still be listed as a client. On a WS-C2960X-48FPD-L (15.2(7)E10), reported by @FostWare in the same issue: the ports' VLANs.
 
 On two Netgear GS348T (software 1.0.0.16 and 1.0.0.43), with UniFi Network 11.1.65 on a Cloud Gateway Fiber: port states,
 speeds, traffic, clients, the LLDP neighbours in the topology, and the VLANs, read back after a change (issue #109). They ran
 a modified dragoman based on 0.18.0, which reads the switch through this backend. The neighbours need the fix of
 #108, which is in no release up to 0.20.0. Only 16-character communities were tried.
 
+On a TP-Link T1500G-8T, with UniFi Network 11.1.67 on a Cloud Gateway Fiber and dragoman 0.24.1, reported by @jcesclapez in issue #195: the
+port map with `SNMP_PORTS=49153-49160`, link, speed, traffic, clients and the uplink. It does not have the standard VLAN tables, so VLANs are not
+compared. It reported spanning tree as disabled on every port, so its other states were not seen. Versions 0.23.0 and 0.24.0 cannot read it.
+
 On a RouterOS 7.25.3 CHR: ports, traffic, clients with their VLAN, spanning tree and uptime, and adoption by a UniFi
 Network 10.6.109 lab controller. On a vQFX with Junos 19.4R1: interfaces, traffic and uptime. A wrong community is
 reported as such.
 
-Not proven: every TP-Link, other Netgear and Cisco models and firmware, and link aggregation.
+Not proven: other TP-Link, Netgear and Cisco models and firmware, and link aggregation on anything but that 2960-X.

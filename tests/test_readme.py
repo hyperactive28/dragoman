@@ -1,4 +1,4 @@
-"""The README's tables against the code: every backend is listed, and the feature table says what each one claims."""
+"""The README's switch table and docs/features.md against the code: every backend is listed, with the features it claims."""
 import importlib
 import os
 import re
@@ -8,11 +8,14 @@ import tests.util
 import horaco_more
 import settings
 
-COLUMNS = {"Catalyst": "cisco", "RouterOS": "routeros", "SwOS Lite": "swos", "TP-Link": "tplink", "Horaco": "horaco", "Juniper": "junos",
-           "EdgeSwitch": "edgeswitch", "ICX": "fastiron", "RTLPlayground": "rtlplayground", "SG350": "sg350"}
-# What a backend claims on some of its switches only: "some" in the README.
+COLUMNS = {"Catalyst": "cisco", "RouterOS": "routeros", "SwOS Lite": "swos", "SwOS": "swos_full", "TP-Link": "tplink", "Zyxel": "zyxel", "Horaco": "horaco", "Juniper": "junos",
+           "EdgeSwitch": "edgeswitch", "ICX": "fastiron", "RTLPlayground": "rtlplayground", "SG350": "sg350",
+           "Netgear NSDP": "netgear_nsdp"}
+# Switches the snmp backend changes only when a setting of their own is on.
+OPTIONS = {"Older Catalysts": "catalyst", "GS348T": "gs348t"}
+# What a backend claims on some of its switches only: "some" in the table.
 SOME = {"horaco": horaco_more.FEATURES}
-# README row: the capabilities.FEATURES names behind it. Rows without one (port names, mirroring) are not in here.
+# Table row: the capabilities.FEATURES names behind it. Rows without one (port names, mirroring) are not in here.
 ROWS = {
     "VLANs, tagged and untagged": {"vlan-access", "vlan-tagging"},
     "Spanning tree": {"stp"},
@@ -68,9 +71,12 @@ class Readme(unittest.TestCase):
         backends = [b for b in backends if self.accepted(check, b)]
         self.assertGreaterEqual(len(backends), 8)
         rows = table(section(self.readme, "Does it work with my switch?"))[1]
-        guides = {re.search(r"\(docs/(\w+)\.md", row[-1]).group(1): row[1] for row in rows}
+        guides = {re.search(r"\(docs/([\w-]+)\.md", row[-1]).group(1).replace("-", "_"): row[2] for row in rows}
         self.assertEqual(set(guides), set(backends) | {"switch"})
-        changes = {b for b in backends if guides[b].startswith("Show and change")}
+        for row in rows:
+            self.assertIn(row[1], ("**Working**", "Starting point"), row[0])
+        # "Option" and "No" are for backends that only show a switch unless a setting of its own is on.
+        changes = {b for b in backends if guides[b] in ("**Working**", "Starting point")}
         self.assertEqual(changes, {b for b in backends if "vlan-access" in features(b)})
         self.assertEqual(changes, set(COLUMNS.values()))
 
@@ -83,20 +89,30 @@ class Readme(unittest.TestCase):
         return True
 
     def test_feature_table_matches_what_the_backends_claim(self):
-        head, rows = table(section(self.readme, "Features"))
-        self.assertEqual(head[2:], list(COLUMNS))
-        rows = {row[0]: row for row in rows}
-        self.assertLessEqual(set(ROWS), set(rows))
+        text = read("docs", "features.md")
+        cells, names = {}, set()
+        for title in ("Switches with a command line or an API", "Switches with a web page or SNMP"):
+            head, rows = table(section(text, title))
+            for row in rows:
+                self.assertEqual(len(row), len(head), row[0])
+                names.add(row[0])
+                cells.update({(row[0], column): mark for column, mark in zip(head[1:], row[1:])})
+        backends = COLUMNS | OPTIONS
+        self.assertEqual({column for _, column in cells}, set(backends) | {"OpenWrt"})
+        self.assertLessEqual(set(ROWS), names)
         for name, needs in ROWS.items():
-            for column, backend in COLUMNS.items():
+            for column, backend in backends.items():
                 with self.subTest(row=name, column=column):
                     mark = "–" if not needs <= features(backend) else "some" if needs & SOME.get(backend, set()) else "✅"
-                    self.assertEqual(rows[name][head.index(column)], mark)
+                    # A row that no switch of a table has is left out of that table.
+                    self.assertEqual(cells.get((name, column), "–"), mark)
 
     def test_links_lead_somewhere(self):
-        for target, anchor in re.findall(r"\]\((?!https?:)([^)#]*)(?:#([^)]*))?\)", self.readme):
-            with self.subTest(target=target, anchor=anchor):
-                path = target or "README.md"
+        links = [(page, *link) for page in ("README.md", "docs/features.md")
+                 for link in re.findall(r"\]\((?!https?:)([^)#]*)(?:#([^)]*))?\)", read(page))]
+        for page, target, anchor in links:
+            with self.subTest(page=page, target=target, anchor=anchor):
+                path = os.path.normpath(os.path.join(os.path.dirname(page), target)) if target else page
                 self.assertTrue(os.path.exists(os.path.join(tests.util.ROOT, path)))
                 if anchor:
                     heads = re.findall(r"^#+ (.*)$", read(path), re.M)

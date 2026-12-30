@@ -1,11 +1,13 @@
 # Horaco backend (web-managed 2.5G switches with an RTL8372 or RTL8373)
 
-> **Warning: we have no report of writing to a physical switch yet.** Showing has run on one, an HC-SWTGW218AS on firmware V1.9.1 (issue #93).
+> **Showing works, and so does changing VLANs, on a real HC-SWTGW218AS** with firmware V1.9.1 (issue #93). Showing also
+> works on a real GoodTop GT-ST018M with V200.1.8 (issue #230), where a port was switched off and on. **Everything else it sets, and every
+> other model and firmware, has run on simulated switches only.**
 > Reading and writing ran against six of the vendors' own firmwares in an emulator ("Proven, and not"). It changes nothing until you
-> set `HORACO_APPLY=1`. Read "Trying it safely" before you do. If you own one of these switches, a dry run on it is what it needs next.
+> set `HORACO_APPLY=1`. Read "Trying it safely" before you do. If you own one of these switches, a report from another model or firmware is what it needs next.
 
 `DEVICE_BACKEND=horaco` puts one of the small web-managed 2.5G switches behind the UniFi controller, through its web pages: most have
-no API, SNMP or command line. Horaco, Sodola, keepLINK, Hasivo, AMPCOM and others sell them with much the same pages. There are two
+no API, SNMP or command line. Horaco, Sodola, keepLINK, Hasivo, AMPCOM, GoodTop and others sell them with much the same pages. There are two
 generations, and the agent sees by itself which one it has:
 
 - **firmware V1.x**: the VLAN page lists the member ports of every VLAN;
@@ -33,8 +35,13 @@ controller does not draw the last port and refuses the settings the agent writes
 | Setting | What the agent does |
 |---|---|
 | `HORACO_READ_ONLY=1` | shows the switch. The controller is offered no VLANs; its config is compared and the differences are logged |
+| the same with `HORACO_SHOW_VLANS=1` | still only shows it, but the controller can hold the VLANs of each port. One changed there looks applied and is only logged |
 | neither (the default) | a dry run: the controller is offered VLANs, and the log has every form the agent would send |
 | `HORACO_APPLY=1` | changes the switch, if it is one of those below |
+
+**If UniFi answers "An error occurred while changing your settings"** with `HORACO_READ_ONLY=1`, even to a new name for the switch, set
+`HORACO_SHOW_VLANS=1`. Once a port's record has tagged VLANs, from a dry run say, the controller checks it again at every change and refuses
+the change (`api.err.VlanManagementOptionsUnsupportedByDevice`) for a switch that claims no VLANs.
 
 - **The password crosses the network in clear text** at a login, and the cookie the switch knows a login by is the MD5 of user name
   and password, sent with every page. Use a password that is used nowhere else, and keep the switch on a management network.
@@ -74,7 +81,8 @@ the log. The uplink can be in the list too, which also keeps its tagged VLANs.
 4. Take `HORACO_READ_ONLY` out: a dry run. Change the VLAN of **a port that does not matter, with nothing plugged in**, in UniFi. Read
    the `would send` lines in the log. If it says `HOLDING`, they show what making the switch match UniFi would take. A port that is
    untagged in more VLANs than its own (`also untagged in VLAN`) never matches, because UniFi has no such setting: take it out of the
-   others on the switch's own page, or the first config stays held and UniFi shows Provisioning.
+   others on the switch's own page, or the first config stays held, and with `HORACO_APPLY=1` UniFi shows
+   Provisioning.
 5. Set `HORACO_PROTECT` to every port but that one, the uplink included, then `HORACO_APPLY=1`.
 6. Look at the switch's own pages after the change. The agent saves only what read back right; until its log says `saved on`, turning
    the switch off and on undoes the change.
@@ -221,7 +229,25 @@ controller, then ports moved to other VLANs, tagged and untagged, one disabled a
 On a physical switch, an HC-SWTGW218AS on V1.9.1 with 8 + 1 ports (issue #93; dragoman 0.16.0, read-only, UniFi Network 10.6.111):
 adopted, and the link speeds of all nine ports (100M, 1G and 2.5G, and 10G on the SFP+ port), the uplink and the clients per port and
 VLAN were read. A dry run on it with 0.20.0 logged the VLAN forms for all nine ports, and its owner found them right but for one, a
-PVID. With 0.21.0 the dry run leaves that PVID alone, and shows the forms while the first config is held. Nothing was changed on it.
+PVID. With 0.21.0 the dry run leaves that PVID alone, and shows the forms while the first config is held.
+
+The first change on it, by its owner with 0.24.0 (2026-12-29): all nine ports were also untagged in VLANs other than their own, so the first config
+could not match until they were taken out of those, one VLAN at a time, by a script with this backend's forms. Then, with `HORACO_APPLY=1` and
+every other port in `HORACO_PROTECT`, a port without a link was moved from one VLAN to another in UniFi: three forms, read back, and saved 14
+seconds after the config came. The other eight ports were unchanged.
+
+Later that day, with only ports 7 to 9 in `HORACO_PROTECT`, a VLAN was tagged in UniFi on a port in use, with a UPS on it at 100M, and taken
+off again: one form each time, read back, and saved 10 seconds after the config came. Only that port changed, and at the end it was as before. The
+UPS answered every ping while the VLAN was tagged; it was not pinged during the changes themselves.
+
+On a second one, a GoodTop GT-ST018M on V200.1.8 with 8 + 1 ports (issue #230, 2026-12-29; dragoman 0.24.0-rc.2, UniFi Network 10.6.111):
+adopted, and the links, speeds and counters of all nine ports, the uplink and the access points behind two ports were read. This took a
+fix: it lists its own MAC address on a port `CPU`, which the agent did not know. With the model added to the tested ones in its
+owner's copy, a port without a link was switched off and on again in UniFi: one form each time, read back and saved. No VLAN was
+changed, so it is not in the table of switches the agent writes to.
+
+Its owner also found that it passes LLDP on from port to port. An access point behind it then hears the gateway's LLDP, and UniFi draws
+the access point on the gateway's port.
 
 What is under "More on V1.9.1" ran on the ZX-SWTGW218AS V1.9.1 firmware with HC-SWTGW218AS stored as its model name (2026-12-25): all of it set
 at once, read back, saved, the power cut, read again and taken back, after which every settings page was as before. The connection was
@@ -236,9 +262,10 @@ What the pages mean was first read from [terraform-provider-hrui](https://github
 
 Not proven:
 
-- **any change to a physical switch**: the restart that undoes it, how long each form takes, a page that differs in a detail;
-- firmware V200.x on a physical switch, reading included;
-- that traffic is separated: the emulator shows the switch's settings, and no frames were sent through its ports to check them;
+- on a physical switch: a new untagged VLAN on a port with a link, a port with a link switched off, a power cut before or after the save, and what is
+  under "More on V1.9.1";
+- changing VLANs on a physical switch with firmware V200.x, and reading any but V200.1.8;
+- that traffic is separated, or passes in a tagged VLAN: the settings were read back, and no frames were sent through the ports to check them;
 - a 5G link, a 10G link on a copper port, counters above 32 bits, other controller versions;
 - an aggregation whose other end answers with LACP: the emulator has no other end, so the form for bundled ports ran on a static one;
 - that any limit, copy, isolation or spanning tree does to traffic what its page says.

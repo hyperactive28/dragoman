@@ -24,12 +24,16 @@ harmless (`cisco_seed.harmless`):
 
 Anything else holds the config: nothing is sent, and the log says what the push would have changed, block by
 block (`first push: HOLDING ...`, once per distinct set of differences, and again as `STILL HOLDING` each hour).
-A held config is not reported as applied: the agent keeps the earlier cfgversion with `commit_errors` ("held: ..."),
+A held config is not reported as applied, except in a dry run (below): the agent keeps the earlier cfgversion with `commit_errors` ("held: ..."),
 so the controller shows the device as Provisioning for as long as the hold lasts, and retries it with the usual
 pause (docs/protocol.md, "Lifecycle"). Some holds never end by themselves (a hostname the controller renders
 differently, different spanning-tree priorities per VLAN, a site-wide setting): Provisioning is where the operator
 sees them. While held, the drift check does not run either. A `show vlan brief` that lists no VLAN 1 (cut short, or
 output the parser does not know) holds the config too: with no VLANs every trunk narrowing would read as harmless.
+
+In a dry run (`_APPLY=0`) the config counts as taken, held or not: nothing is sent either way, and for somebody who is only looking the switch would stay in
+Provisioning, "Getting Ready" in the app, for good. The log still says what differs. When changes are turned on, the agent no longer reports that config:
+Network 11.1.65 then shows Provisioning until it matches, 10.6.109 as soon as something is changed on the switch in UniFi.
 
 Once a config passes, the hold ends for good (`first-push.json` in the state directory) and the harmless lines are
 pushed; from then on the controller's configs are applied as always. That push is worked out from the running
@@ -85,6 +89,7 @@ were written and read back there on 2026-12-21 and are stored as sent):
 | `description` | `name` (no description: the key is removed, so the controller's default name applies) |
 | access port in VLAN N | `forward: native`, `native_networkconf_id` (the network with VLAN N), `tagged_vlan_mgmt: block_all` |
 | trunk allowing all VLANs, or every network | `forward: all` (native VLAN 1) or `customize`, `tagged_vlan_mgmt: auto` |
+| trunk without a native VLAN, from a backend that claims `vlan-tagging` | as the trunks above and below, `forward: customize` with `native_networkconf_id: ""` |
 | trunk allowing some networks | `forward: customize`, `tagged_vlan_mgmt: custom`, `excluded_networkconf_ids` the others |
 | `shutdown` | the web UI's disabled combination: `forward: disabled`, `port_security_enabled: true`, empty MAC list, `native_networkconf_id: ""`, `tagged_vlan_mgmt: block_all` (from disunified; docs/protocol.md "Disabling a port") |
 | `spanning-tree portfast` (access) / `portfast trunk` (trunk) | `stp_edge_state: enabled`; without: `disabled` |
@@ -121,6 +126,8 @@ adopted device's defaults (`docs/cisco.md`, "Multicast and blocked clients").
 Not seeded, so the push stays held until the operator decides (the notes say why, per port):
 
 - a VLAN that is not a network in the controller (native or tagged): create the network, the next check seeds it;
+- a trunk without a native VLAN, from a backend that does not claim `vlan-tagging`: the controller answers
+  `api.err.VlanManagementOptionsUnsupportedByDevice`, and would refuse the other ports of that write with it;
 - site-wide settings: jumbo frames (`system mtu`), DHCP snooping, IGMP snooping, the spanning-tree mode, 802.1X
   and its RADIUS servers (a port's 802.1X lines are held for the same reason: they only work with the site's
   802.1X on). They belong to every switch of the site; one adoption does not get to change them. IGMP snooping
@@ -142,7 +149,7 @@ Without `CONTROLLER_URL` the log names every difference and says to set those po
 
 ## Adoption with applying on
 
-While a backend applies (`CISCO_APPLY=1`, `ROUTEROS_APPLY=1`, `SWOS_APPLY=1`, `TPLINK_APPLY=1`, `HORACO_APPLY=1` or `JUNOS_APPLY=1`), an adoption with the
+While a backend applies (`CISCO_APPLY=1`, `ROUTEROS_APPLY=1`, `SWOS_APPLY=1`, `TPLINK_APPLY=1`, `ZYXEL_APPLY=1`, `HORACO_APPLY=1` or `JUNOS_APPLY=1`), an adoption with the
 factory login is refused: that login is public, and whoever adopts the agent runs the switch. It is let through when both hold: the first push is held (`FIRST_PUSH=hold`), and
 the new inform URL reaches the same controller as `INFORM_URL` (same port, host names resolving to a common
 address). An adoption into any other controller is still refused. An adoption over the inform alone (below) needs

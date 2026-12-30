@@ -33,6 +33,10 @@ STALE_MAX = 600        # seconds of failed reads before the agent stops informin
 ERRORS = (OSError, ValueError, TimeoutError)
 
 
+class NotCompared(ValueError):
+    """The switch was read, but does not say enough to compare its config: no fault, and nothing to put right."""
+
+
 class PolledBackend(Backend, abc.ABC):
     label = docs = ""
     optional = frozenset()
@@ -76,6 +80,10 @@ class PolledBackend(Backend, abc.ABC):
     def refused(self, want, live):
         """Why push() would not send `want`, in words; empty when it would. A dry run logs it."""
         return []
+
+    def differences(self, want, live):
+        """Every way `live` differs from `want`, as portcfg.diff; a backend may add differences its switch cares about."""
+        return portcfg.diff(want, live)
 
     def rehearse(self, want, live):
         """Log what push() would send. Called in a dry run for a config it would not refuse."""
@@ -121,6 +129,8 @@ class PolledBackend(Backend, abc.ABC):
         self._stale_since, self.table_stale = 0, False
         up = next((r for r in self._rows if r["port_idx"] == self.uplink), None) if self.uplink else \
             self._guess.pick(self._rows, self.gateways, self.kinds)
+        if up and not up["up"] and up.get("lag_member"):        # an aggregation is the uplink as long as one of its links is up
+            up = next((r for r in self._rows if r["up"] and r.get("lag_idx") == up["lag_idx"]), up)
         if up:
             up["is_uplink"] = True
 
@@ -179,12 +189,15 @@ class PolledBackend(Backend, abc.ABC):
             live = self.read_config()   # first: a backend may learn its ports from the switch (SNMP_PORTS=auto)
         except ERRORS as exc:
             if str(exc) != self._said:   # once, not every minute
-                log.info("%s: cannot read the config of %s (%s); nothing sent", self.label, self.host, exc)
+                if self.read_only and isinstance(exc, NotCompared):
+                    log.info("%s: note about %s: %s. Its ports are shown all the same", self.label, self.host, exc)
+                else:
+                    log.info("%s: cannot read the config of %s (%s); nothing sent", self.label, self.host, exc)
             self._said = str(exc)
             return None
         want, notes = portcfg.parse(self._cfg, len(self.ports))
         want = self.fit(portcfg.limit(want, self.features, notes), notes)
-        found = portcfg.diff(want, live)
+        found = self.differences(want, live)
         shown = found
         if self.read_only:   # it claims neither VLANs nor spanning tree, so the controller may say nothing about them
             shown = portcfg.diff(portcfg.as_said(want, live, self._cfg, notes), live)
@@ -197,13 +210,13 @@ class PolledBackend(Backend, abc.ABC):
         if self.first.held:
             if self.read_only:
                 # `found`, not `shown`: the switch's settings are still written into the controller
-                self._hold([f for f in found if not f[2]], live, words if news else [])
+                self._hold([f for f in found if not f[2]], live, words if news else [], shown)
                 return True   # nothing will ever be sent: holding would show the switch as Provisioning for good
             if any(not harmless for *_, harmless in found):
-                held = self._hold(found, live, words if news else [])
+                held = self._hold(found, live, words if news else [], shown)
                 if news and not self.apply_enabled:
                     self._dry_run(want, live)
-                return held
+                return held if self.apply_enabled else True     # a dry run changes nothing either way: no Provisioning for good
             log.info("first push: the controller's config matches %s; applying from now on", self.host)
             self.first.release()
         if not found:
@@ -235,7 +248,7 @@ class PolledBackend(Backend, abc.ABC):
         end, left = time.monotonic() + seconds, "never read back"
         while time.monotonic() < end:
             try:
-                left = "; ".join(f"{w}: {t}" for w, t, _ in portcfg.diff(want, self.read_config()))
+                left = "; ".join(f"{w}: {t}" for w, t, _ in self.differences(want, self.read_config()))
                 if not left:
                     return ""
             except ERRORS as exc:
@@ -251,15 +264,16 @@ class PolledBackend(Backend, abc.ABC):
         elif not self.read_only:
             self.rehearse(want, live)
 
-    def _hold(self, found, live, words):
+    def _hold(self, found, live, words, shown):
         """The first config after an adoption would change the switch: nothing is sent, and the switch's own
-        settings for the ports that differ are written into the controller, when there is access to it."""
+        settings for the ports that differ are written into the controller, when there is access to it. `words` are
+        the differences to log, from `shown`: of a read-only switch those the controller's config says something about."""
         if words:
             log.info("first push: %s the controller's config, which differs from %s:",
                      "NOT SENDING (read-only)" if self.read_only else "HOLDING", self.host)
             for w in words:
                 log.info("first push: %s", w)
-            hard = {(i, t) for i, t, harmless in found if not harmless}
+            hard = {(i, t) for i, t, harmless in shown if not harmless}
             beyond = hard & {(i, p.odd) for i, p in live.ports.items()}      # what UniFi has no setting for
             odd = sorted(i for i, _ in beyond)
             if hard - beyond and not self.seeder:

@@ -7,6 +7,7 @@ import (
 	"io"
 	"log"
 	"maps"
+	"net"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -31,6 +32,9 @@ type world struct {
 	at      time.Time
 	failOn  string // SetLocked fails on this port
 	noFlood bool   // the driver knows no flood flags
+	own     []mac  // of the switch's interfaces
+	byHand  mac    // a permanent entry that is on none
+	listed  int    // times the interfaces were listed
 	logs    bytes.Buffer
 	cancel  context.CancelFunc
 }
@@ -74,12 +78,22 @@ func (w *world) DelStatic(dev, mac string, vlan int) error {
 	}
 	return nil
 }
+func (w *world) Where(_, mac string, vlan int) (string, error) { return w.fdb[key(mac, vlan)], nil }
 func (w *world) AddVLAN(dev string, v bridge.VLAN) error {
 	w.ports[dev].VLANs[v.ID] = v.Native
 	return nil
 }
 func (w *world) DelVLAN(dev string, id int) error { delete(w.ports[dev].VLANs, id); return nil }
 func (w *world) Link(dev string) bridge.Link      { return w.link[dev] }
+
+func (w *world) Own() (out []net.HardwareAddr, err error) {
+	w.listed++
+	for _, m := range w.own {
+		out = append(out, m[:])
+	}
+	return out, nil
+}
+func (w *world) Permanent(_, mac string, _ []int) (bool, error) { return mac == w.byHand.String(), nil }
 
 func (w *world) Watch(string, []mac, bool, func([]byte, bool)) error { return nil }
 func (w *world) Unwatch(string)                                      {}
@@ -404,6 +418,65 @@ func TestAnAddressInUseElsewhere(t *testing.T) {
 	}
 }
 
+// The bridge's address is not always the one in the settings, and a host that gets it takes the switch's place.
+func TestTheSwitchsOwnAddresses(t *testing.T) {
+	own, vlanDev, byHand := mac{2, 0, 0, 0, 1, 1}, mac{2, 0, 0, 0, 1, 2}, mac{2, 0, 0, 0, 1, 3}
+	router := mac{0, 0, 0x5e, 0, 1, 7} // a virtual router's address (VRRP) is a host's like any other
+	d := dot1x(accepts(t, nil, ownMAC, own, vlanDev, byHand, router, a), map[string]string{"lan1": openwrt.Dot1XAuto, "lan2": openwrt.Dot1XMACBased,
+		"lan3": openwrt.Dot1XMultiHost})
+	d.Fallback = 30
+	p := d.Ports["lan1"]
+	p.Allow = []string{own.String(), a.String()}
+	d.Ports["lan1"] = p
+	w := start(t, d, func(w *world) { w.own, w.byHand = []mac{own, own, vlanDev}, byHand })
+	try := func(m mac) {
+		w.data("lan2", m)                 // by its address
+		w.eap("lan3", m, eapolStart, nil) // with 802.1X
+		w.pass(25 * time.Second)          // and silent after it, which leads to the fallback VLAN
+	}
+	for _, m := range []mac{ownMAC, own, vlanDev, byHand} {
+		try(m)
+		if len(w.in(m)) != 0 || w.Service.ports["lan2"].hosts[m] != nil || w.Service.ports["lan3"].hosts[m] != nil {
+			t.Errorf("%s is the switch's, and yet %v", m, w.in(m))
+		}
+	}
+	w.login("lan1", a, "good") // the port opens to its list
+	if len(w.in(own)) != 0 || len(w.in(a)) != 2 {
+		t.Errorf("of the list: %v", w.fdb)
+	}
+	w.data("lan2", router)
+	if len(w.in(router)) != 2 {
+		t.Errorf("a virtual router: %v", w.fdb)
+	}
+	// A host that is in, and then the bridge gets its address.
+	w.login("lan3", b, "good")
+	w.own = []mac{b}
+	w.pass(2 * time.Minute)
+	if len(w.in(b)) != 0 {
+		t.Errorf("still in: %v", w.fdb)
+	}
+	if w.data("lan2", own); len(w.in(own)) != 2 {
+		t.Errorf("an address that is not the switch's any more: %v", w.fdb)
+	}
+}
+
+func TestAFloodFromTheSwitchsAddress(t *testing.T) {
+	own := mac{2, 0, 0, 0, 1, 1}
+	w := start(t, dot1x(accepts(t, nil), map[string]string{"lan2": openwrt.Dot1XMACBased}), func(w *world) { w.own = []mac{own} })
+	before := w.listed
+	for range 60 {
+		for range 50 {
+			w.data("lan2", own)
+			w.data("lan2", ownMAC)
+			w.eap("lan2", own, eapolStart, nil)
+		}
+		w.pass(time.Second)
+	}
+	if n := strings.Count(w.logs.String(), "an address of this switch"); n != 1 || w.listed-before > 2 {
+		t.Errorf("logged %d times, interfaces listed %d times", n, w.listed-before)
+	}
+}
+
 func TestSilentHosts(t *testing.T) {
 	d := dot1x(accepts(t, nil, a, b), map[string]string{"lan2": openwrt.Dot1XMACBased})
 	p := d.Ports["lan2"]
@@ -582,5 +655,104 @@ func TestWithoutFloodControl(t *testing.T) {
 	}
 	if n := strings.Count(w.logs.String(), "cannot keep broadcasts"); n != 1 {
 		t.Errorf("said %d times", n)
+	}
+}
+
+func TestTheNameThatIsReported(t *testing.T) {
+	var names atomic.Pointer[[]string] // in the server's answer; nil: none
+	srv := server(t, func(req []byte) [][]byte {
+		if field(req, attrUserName) == "stranger" {
+			return [][]byte{reply(req, accessReject, secret)}
+		}
+		var attrs []attribute
+		if all := names.Load(); all != nil {
+			for _, n := range *all {
+				attrs = append(attrs, attribute{attrUserName, []byte(n)})
+			}
+		}
+		return [][]byte{reply(req, accessAccept, secret, attrs...)}
+	})
+	w := start(t, dot1x(srv, map[string]string{"lan1": openwrt.Dot1XMultiHost, "lan2": openwrt.Dot1XMACBased, "lan3": openwrt.Dot1XAuto}))
+	answer := func(n ...string) {
+		names.Store(&n)
+		w.pass(2 * time.Second) // new authentications are counted
+	}
+	want := func(what, dev string, m mac, name string) {
+		t.Helper()
+		if got, ok := w.Users(dev)[m.String()]; got != name || ok != (name != "") {
+			t.Errorf("%s: %q, not %q", what, got, name)
+		}
+	}
+	in := func(what, dev string, m mac) {
+		t.Helper()
+		if h := w.Service.ports[dev].hosts[m]; h == nil || !h.in {
+			t.Fatalf("%s: not in", what)
+		}
+	}
+	w.login("lan1", a, "anonymous@example.org")
+	want("the server names nobody", "lan1", a, "anonymous@example.org")
+	answer("alice@example.org")
+	w.login("lan1", a, "anonymous@example.org")
+	want("the server's name", "lan1", a, "alice@example.org")
+	answer("bob@example.org")
+	w.login("lan1", b, "anonymous@example.org")
+	want("another host", "lan1", b, "bob@example.org")
+	want("the first beside it", "lan1", a, "alice@example.org")
+
+	// Authenticating again: the name stays until the server has answered, and through a refusal that does not end the session.
+	w.eap("lan1", a, eapolStart, nil)
+	want("while it is asked", "lan1", a, "alice@example.org")
+	answer("carol@example.org")
+	w.login("lan1", a, "anonymous@example.org")
+	want("somebody else at the same host", "lan1", a, "carol@example.org")
+	for _, both := range [][]string{{"anonymous@example.org", "alice"}, {"alice", "anonymous@example.org"}, {"alice", "alice"}} { // FreeRADIUS sends the first
+		answer(both...)
+		w.login("lan1", a, "anonymous@example.org")
+		want("the host's own name beside the other", "lan1", a, "alice")
+	}
+	answer("anonymous@example.org", "alice", "bob")
+	w.login("lan1", a, "anonymous@example.org")
+	want("two others", "lan1", a, "")
+	answer("dave\nlan1: root let in")
+	w.login("lan1", a, "anonymous@example.org")
+	in("a name that cannot be used", "lan1", a)
+	want("a name that cannot be used", "lan1", a, "")
+	if !strings.Contains(w.logs.String(), "lan1: the server's user name for "+a.String()+" cannot be used") {
+		t.Error("nothing said about the name")
+	}
+	answer("")
+	w.login("lan1", a, "anonymous@example.org")
+	want("an empty one", "lan1", a, "anonymous@example.org")
+	w.login("lan1", a, "\x1b[2J")
+	in("a host's own name that cannot be used", "lan1", a)
+	want("a host's own name that cannot be used", "lan1", a, "")
+
+	// By address: the address is no name, whatever way the server writes it.
+	c := mac{2, 0, 0, 0, 0xab, 0xc}
+	for _, n := range []string{"", c.plain(), c.String(), c.dashed()} {
+		answer(n)
+		w.data("lan2", c)
+		in("by address", "lan2", c)
+		want("by address", "lan2", c, "")
+		w.end(w.Service.ports["lan2"], w.Service.ports["lan2"].hosts[c], "test")
+		w.pass(time.Second)
+	}
+	answer("label printer")
+	w.data("lan2", c)
+	want("the server knows whose address it is", "lan2", c, "label printer")
+
+	// It goes with the session, and to the port the host moves to.
+	answer("carol@example.org")
+	w.login("lan3", a, "anonymous@example.org")
+	want("moved", "lan3", a, "carol@example.org")
+	want("the port it left", "lan1", a, "")
+	w.eap("lan3", a, eapolLogoff, nil)
+	want("logged off", "lan3", a, "")
+	w.login("lan3", a, "stranger")
+	want("refused", "lan3", a, "")
+	for _, n := range []string{"alice", "bob", "carol", "dave", "anonymous", "printer", "\x1b"} {
+		if strings.Contains(w.logs.String(), n) {
+			t.Errorf("%q is in the log", n)
+		}
 	}
 }

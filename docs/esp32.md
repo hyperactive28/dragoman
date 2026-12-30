@@ -84,16 +84,40 @@ once. While it applies, a new adoption is refused, because the key a device answ
 SSH, which this agent does not have.
 
 **Security:** the Wi-Fi password, the key from the controller and the RADIUS secrets are on the board unencrypted, and the board is inside a box anybody can carry off. Use a network for such devices,
-and let the ESP32 reach only the controller's port 8080.
+and let the ESP32 reach only the controller's port 8080. If it has an update key, let only the machine that sends updates reach its port 3232.
+
+## New firmware over Wi-Fi
+
+The first load goes over USB. After that the board takes new firmware over Wi-Fi, if it was given a key:
+
+    export UPDATE_KEY=$(openssl rand -hex 32)     # keep it: the board does not show it again
+    python tools/setup.py ... --port /dev/ttyUSB0
+    python tools/update.py 192.0.2.98 build/dragoman-esp32.bin
+
+- **Without a key nothing listens.** With one, the board listens on TCP port 3232. Before it writes anything the sender has to prove that it has the key, for this connection and this very image
+  (HMAC-SHA256 over a number the board draws, the length and the SHA-256). The image is sent in the clear; it holds no secrets.
+- It goes to the half of the flash that is not in use. An image that breaks off or arrives changed is dropped, and the board goes on as it is.
+- One sender is served at a time. It has 5 seconds to prove itself and three minutes for the image; then the next one has its turn. Somebody who connects over and over can still keep
+  updates out, which is one more reason to let only your own machine reach the port.
+- **New firmware is on trial** until it has read the switch and the controller has answered, sealed with the board's key. If it crashes before that, or five minutes pass, the board goes back to the
+  firmware before. So does a board that is not adopted, unless it is adopted within those five minutes: until then the controller answers `404`, which has no seal.
+- The settings, the adoption and the config stay. The switch goes on by itself while the board restarts; with spanning tree on, the ports are shut for some seconds as after every start of the board.
+- **From a version without this** (one `factory` partition): one more load over USB, with `idf.py flash`. It leaves the settings and the adoption as they are; `setup.py` adds the key.
 
 ## What it does
 
 - Reads the whole switch in about 5 seconds before every message to the controller. A value that holds still is read until two readings agree.
 - Stops reporting while the switch does not answer, so UniFi shows it as disconnected.
+- Gives an exchange with the controller 20 seconds in all. An answer that is not whole by then is dropped, and the board asks again.
 - Keeps the rules of the container agent: the key is taken only while it has none, answers must be sealed with it, and an old answer played back is ignored (`docs/protocol.md`, "Adoption").
 - **Without `--apply` it changes nothing in the switch**: the only registers it writes are those that unlock the ID and say what to look up. It claims no feature, and reports a
   pushed config as taken without applying it.
-- The firmware update that UniFi offers is ignored.
+- When UniFi asks for a firmware update, nothing is downloaded or installed: the board reports the version it was asked for from then on and starts again once, so UniFi
+  stops offering it. The version is kept over restarts and a Forget. It says nothing about the firmware on the board.
+- **With spanning tree on, UniFi is told where its uplink goes**, from both ends. The switch sends LLDP on every port with a link, every 30 seconds, so the switch at the other end can report it:
+  UniFi believes that most. And the board reports the address and port that the other switch's spanning tree packets name; it cannot hear LLDP. The port is the number spanning tree has for it,
+  which not every make counts as its front ports.
+- Without that, UniFi goes by where it sees the board's own address, and draws the switch behind the board's access point. The devices on it can then seem to connect and disconnect all day.
 
 With `--apply`:
 
@@ -111,8 +135,8 @@ Its messages are sealed but not compressed (flags `0x09`), about 7 KB with a few
 ## Spanning tree
 
 The ESP32 cannot send a packet through the switch: it has two control wires. But the chip has a processor of its own, an 8051 with a network port, which the TL-SG108 leaves switched
-off. The ESP32 loads a program of 1600 bytes into it over the same two wires (`carrier/carrier.c`, by `main/tree.c`) and starts it. It passes spanning tree packets between the ports and
-a mailbox of registers, and decides nothing. The decisions are made on the ESP32 (`main/stp.c`, IEEE 802.1D-2004). U9 is not written: without power the program is gone and is loaded again.
+off. The ESP32 loads a program of 1700 bytes into it over the same two wires (`carrier/carrier.c`, by `main/tree.c`) and starts it. It passes spanning tree packets between the ports and
+a mailbox of registers, sends the LLDP frames it finds there, and decides nothing. The decisions are made on the ESP32 (`main/stp.c`, IEEE 802.1D-2004). U9 is not written: without power the program is gone and is loaded again.
 
 - When spanning tree comes on, after a power cut too, all ports in it are shut until the program is loaded and the tree stands: some ten seconds, and for a device
   without spanning tree three more. **Before that, from the moment the switch has power until the board has started and put its config back, every port is open.**
@@ -183,6 +207,11 @@ cable saw a port go off and on and settle on 100 Mbit/s.
 **Two real devices**, one alone in a network of its own: of the other's packets, 60 in 110 seconds, none came out of its port, and none of the 517 multicast packets from the network. Before
 the packet rule was off, the device's SSDP announcements did come out, six every 50 seconds. No ping to the other device was lost while the setting changed. Between isolated ports none came
 out either.
+
+**Updates over Wi-Fi and the version UniFi asks for**, on the same switch with Network 11.2.51: loaded over USB from the version with one `factory` partition, adoption and config kept. An image of 840 KB
+went over in 9 seconds and another key was refused; a device behind the switch missed one ping in 50. An update started in UniFi brought the version it asked for within 90 seconds, and the offer went away.
+Tried in Espressif's QEMU only: an image that arrives changed, breaks off, crashes, or never reports to the controller. Each time the firmware before went on. There too: an answer that
+comes one byte every seven seconds is hung up on, and the board goes on without a restart.
 
 Not tried: 802.1X with a real device on the port and with the server on another machine, throughput between real devices, a power cut that takes the board along, whether the lights blink since the chip's own blinking turned out to light them steadily, other hardware
 versions, Network 11, and the ESP32 inside the case on the switch's own power.

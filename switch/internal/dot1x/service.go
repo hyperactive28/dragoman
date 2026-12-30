@@ -14,7 +14,9 @@ import (
 	"fmt"
 	"log"
 	"maps"
+	"net"
 	"slices"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -37,7 +39,10 @@ const (
 	helloEvery  = 30 * time.Second
 	gateDelay   = 1500 * time.Millisecond
 	minSession  = 30 * time.Second
-	fallbackTry = 5 * time.Minute // a host in the fallback VLAN is asked about by its address again
+	fallbackTry = 5 * time.Minute  // a host in the fallback VLAN is asked about by its address again
+	ownEvery    = time.Minute      // the switch's own addresses are read again without a link change
+	checkEvery  = 10 * time.Second // the hosts' entries are looked for in the bridge
+	ownLog      = 10 * time.Minute
 )
 
 // Bridge is the kernel's bridge (bridge.Netlink).
@@ -47,9 +52,12 @@ type Bridge interface {
 	SetFlood(netdev string, on bool) error
 	AddStatic(netdev, mac string, vlan int) error
 	DelStatic(netdev, mac string, vlan int) error
+	Where(netdev, mac string, vlan int) (string, error)
 	AddVLAN(netdev string, v bridge.VLAN) error
 	DelVLAN(netdev string, id int) error
 	Link(netdev string) bridge.Link
+	Own() ([]net.HardwareAddr, error)
+	Permanent(netdev, mac string, vlans []int) (bool, error)
 }
 
 // Wire is the frames of the ports.
@@ -81,6 +89,7 @@ type Service struct {
 	release []string
 	set     bool
 	open    map[string]bool
+	users   map[string]map[string]string // by netdev and address; made anew, never changed
 
 	ctx    context.Context
 	cfg    openwrt.Dot1X
@@ -89,6 +98,8 @@ type Service struct {
 	floods bool            // the driver cannot keep broadcasts from a port
 	gone   map[string]bool // ports with netifd's option that nobody controls, and are open
 	logged map[string]string
+	own    map[mac]bool // the addresses of the switch itself, which no host may have
+	ownAt  time.Time    // when they were read; zero: a link changed since
 }
 
 type port struct {
@@ -101,6 +112,7 @@ type port struct {
 	locked  bool      // as last set here
 	told    time.Time // when the log last heard of a host that was not let in
 	entries map[entry]bool
+	checked time.Time // when they were last looked for in the bridge
 	hello   time.Time
 	helloID byte
 	tokens  float64 // of new authentications
@@ -108,7 +120,8 @@ type port struct {
 	rxAt    time.Time // when the port last received anything
 	strange time.Time // when it last received a frame from a host that was not in, and which
 	who     mac
-	watch   string // what Wire was last told
+	ownTold time.Time // when the log last heard of a host with an address of the switch
+	watch   string    // what Wire was last told
 }
 
 type entry struct {
@@ -132,8 +145,9 @@ type host struct {
 	last     []byte // that request
 	sent     int
 	next     time.Time // when it is sent again, or given up
-	user     string
-	radius   []byte // State
+	user     string    // the outer identity, or the address for MAC authentication
+	name     string    // who the server let in, for the controller; "": not known
+	radius   []byte    // State
 	server   int
 	rounds   int
 	eap      bool // it spoke 802.1X: its address alone does not let it in any more
@@ -186,6 +200,13 @@ func (s *Service) Authorized(netdev string) bool {
 	return s.open[netdev]
 }
 
+// Users is the user names of the hosts that are in on a port, by address. The caller must not change it.
+func (s *Service) Users(netdev string) map[string]string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.users[netdev]
+}
+
 // Run works until ctx ends, and then closes the controlled ports: nobody would notice when a host leaves.
 func (s *Service) Run(ctx context.Context) {
 	s.init()
@@ -221,6 +242,7 @@ func (s *Service) Run(ctx context.Context) {
 			}
 			look = false
 		case <-changed:
+			s.ownAt = time.Time{}
 		case <-tick.C:
 		}
 		s.step(look)
@@ -268,20 +290,93 @@ func (s *Service) step(look bool) {
 		return
 	}
 	s.once("states", "")
-	open := map[string]bool{}
+	if (look || fresh) && s.now().Sub(s.ownAt) >= ownEvery {
+		s.readOwn()
+	}
+	open, users := map[string]bool{}, map[string]map[string]string{}
 	for _, dev := range slices.Sorted(maps.Keys(s.ports)) {
 		p := s.ports[dev]
 		if look || fresh {
 			s.timers(p)
+			s.check(p)
 		}
 		s.listen(p)
 		s.apply(p, states)
-		open[dev] = p.authorized()
+		open[dev], users[dev] = p.authorized(), p.users()
 	}
 	s.mu.Lock()
-	s.open = open
+	s.open, s.users = open, users
 	s.mu.Unlock()
 	s.letGo(release)
+}
+
+// strayed is the port the bridge has a host's address on instead of p, "" for none. An entry on p does not stay for sure: when its host is heard
+// on a port 802.1X leaves alone, the bridge moves it there, and p takes nothing from the host any more. What is not on p is forgotten here, so
+// that apply sets it again if the host is still in.
+func (s *Service) strayed(p *port, m mac) (to string) {
+	for e := range p.entries {
+		if e.mac != m {
+			continue
+		}
+		on, err := s.Bridge.Where(p.dev, m.String(), e.vlan)
+		if err != nil || on == p.dev {
+			continue
+		}
+		delete(p.entries, e)
+		to = cmp.Or(on, to)
+	}
+	return to
+}
+
+// check ends the sessions of hosts that went to another port while this one kept its link.
+func (s *Service) check(p *port) {
+	if s.now().Sub(p.checked) < checkEvery {
+		return
+	}
+	p.checked = s.now()
+	macs := map[mac]bool{}
+	for e := range p.entries {
+		macs[e.mac] = true
+	}
+	for m := range macs {
+		if to := s.strayed(p, m); to != "" && p.hosts[m] != nil {
+			s.end(p, p.hosts[m], "it is on "+to+" now")
+		}
+	}
+}
+
+// readOwn reads the switch's own addresses, and takes out the hosts that have one of them now. A host that got the bridge's would take
+// its place: what is sent to the switch would go to the host. It is done when links change, not for a frame: it lists every interface.
+func (s *Service) readOwn() {
+	all, err := s.Bridge.Own()
+	if err != nil {
+		s.once("own", "the switch's own addresses not read: %v", err)
+		if s.own == nil {
+			s.own = map[mac]bool{s.MAC: true}
+		}
+		return
+	}
+	s.once("own", "")
+	s.own, s.ownAt = map[mac]bool{s.MAC: true}, s.now()
+	for _, m := range all {
+		s.own[ParseMAC(m)] = true
+	}
+	for _, p := range s.ports {
+		for m, h := range p.hosts {
+			if s.own[m] {
+				s.end(p, h, "its address is one of this switch's now")
+				delete(p.hosts, m)
+			}
+		}
+	}
+}
+
+// refuseOwn logs a host with an address of the switch, seldom: it can send as many frames as it likes.
+func (s *Service) refuseOwn(p *port, m mac) {
+	if now := s.now(); now.Sub(p.ownTold) >= ownLog {
+		p.ownTold = now
+		s.Log.Printf("802.1X: %s: %s not let in: it is an address of this switch", p.dev, m)
+	}
 }
 
 // letGo opens netifd's gate of ports nobody controls any more: their option stays in the network config after a Forget, and until
@@ -308,7 +403,7 @@ func (s *Service) letGo(release []string) {
 }
 
 func (s *Service) configure(d openwrt.Dot1X) {
-	reset := !slices.Equal(d.Servers, s.cfg.Servers) || !maps.Equal(d.Secured, s.cfg.Secured) || d.Assigned != s.cfg.Assigned || d.Fallback != s.cfg.Fallback
+	reset := !slices.Equal(d.Servers, s.cfg.Servers) || d.Assigned != s.cfg.Assigned || d.Fallback != s.cfg.Fallback
 	s.cfg = d
 	if s.server >= len(d.Servers) {
 		s.server = 0
@@ -323,6 +418,11 @@ func (s *Service) configure(d openwrt.Dot1X) {
 		// The hosts were let in under the rules from before.
 		if reset || n.Mode != p.Mode || !slices.Equal(n.Allow, p.Allow) || (n.Allow == nil) != (p.Allow == nil) {
 			s.endAll(p, "its settings changed")
+		}
+		for m, h := range p.hosts { // port security elsewhere is no other host's business
+			if on := d.Secured[m.String()]; on != "" && on != dev {
+				s.end(p, h, "port security allows its address on "+on+" only")
+			}
 		}
 		p.Dot1XPort = n
 	}
@@ -398,6 +498,16 @@ func (p *port) authorized() bool {
 		}
 	}
 	return p.Mode == openwrt.Dot1XForceAuthorized
+}
+
+func (p *port) users() map[string]string {
+	out := map[string]string{}
+	for m, h := range p.hosts {
+		if h.in && h.name != "" {
+			out[m.String()] = h.name
+		}
+	}
+	return out
 }
 
 // placed is the VLAN the port is in instead of its own ones, and whether anybody at all is let in. A port has one native VLAN, so
@@ -483,9 +593,14 @@ func (s *Service) apply(p *port, states map[string]bridge.PortState) {
 		}
 	}
 	if p.Mode == openwrt.Dot1XAuto && p.Allow != nil && p.authorized() {
-		for _, m := range p.Allow {
+		for _, text := range p.Allow {
+			m := parseMAC(text)
+			if s.own[m] {
+				s.refuseOwn(p, m)
+				continue
+			}
 			for v := range vlans {
-				want[entry{parseMAC(m), v}] = true
+				want[entry{m, v}] = true
 			}
 		}
 	}
@@ -678,13 +793,18 @@ func randomID() byte {
 	return b[0]
 }
 
-// find is the host with an address, made if there is room for it.
+// find is the host with an address, made if there is room for it and the address is not the switch's. No host is made anywhere else.
 func (s *Service) find(p *port, m mac) *host {
 	if h := p.hosts[m]; h != nil {
 		return h
 	}
 	if p.Allow != nil && !slices.Contains(p.Allow, m.String()) {
 		return nil // port security has a list, and it is not on it
+	}
+	// An entry somebody made by hand is on no interface. An error says that the port is not in the bridge yet; AddStatic looks again.
+	if own, _ := s.Bridge.Permanent(p.dev, m.String(), s.cfg.VLANs); own {
+		s.refuseOwn(p, m)
+		return nil
 	}
 	if len(p.hosts) >= maxHosts {
 		var oldest *host
@@ -721,7 +841,11 @@ func (s *Service) heard(p *port, f []byte) {
 		return
 	}
 	m := mac(f[6:12])
-	if !m.station() || m == s.MAC {
+	if !m.station() {
+		return
+	}
+	if s.own[m] {
+		s.refuseOwn(p, m)
 		return
 	}
 	now := s.now()
@@ -762,6 +886,10 @@ func (s *Service) eapol(p *port, f []byte) {
 	}
 	m, e, ok := parseEAPOL(f, s.MAC)
 	if !ok {
+		return
+	}
+	if s.own[m] {
+		s.refuseOwn(p, m)
 		return
 	}
 	now := s.now()
@@ -945,8 +1073,12 @@ func (s *Service) admit(p *port, h *host, a answer) string {
 			s.end(p, o, "another host on the port was let in")
 		}
 	}
+	h.name = s.nameOf(p, h, a)
 	now := s.now()
 	was := h.in
+	if was {
+		s.strayed(p, h.mac) // it may be back from another port
+	}
 	h.in, h.fallback, h.must, h.probing, h.vlan = true, false, false, false, vlan
 	h.failures, h.hold, h.seen, h.until, h.renew = 0, time.Time{}, now, time.Time{}, a.Reauthenticate
 	if a.SessionTimeout > 0 {
@@ -964,6 +1096,29 @@ func (s *Service) admit(p *port, h *host, a answer) string {
 		s.Log.Printf("802.1X: %s: %s let in %s%s", p.dev, h.mac, how, where)
 	}
 	return ""
+}
+
+// nameOf is the user name to report for a host the server lets in: the one in its answer, as the host's own may be an anonymous outer
+// identity, else the host's. FreeRADIUS answers with the host's own name and adds the other as a second User-Name, so the one that is not the
+// host's counts. An address is no user name. The log never has a name.
+func (s *Service) nameOf(p *port, h *host, a answer) string {
+	name, others := h.user, 0
+	for _, n := range a.Users {
+		if n != h.user && n != name {
+			name = n
+			others++
+		}
+	}
+	name = userName(name)
+	if others > 1 || others == 1 && name == "" {
+		s.once("name "+p.dev, "%s: the server's user name for %s cannot be used; none reported", p.dev, h.mac)
+		return ""
+	}
+	s.once("name "+p.dev, "")
+	if !h.eap && strings.EqualFold(strings.NewReplacer(":", "", "-", "", ".", "").Replace(name), h.mac.plain()) {
+		return ""
+	}
+	return name
 }
 
 // failed ends a conversation without an Access-Accept. final says that the server, or the switch, refuses the host; otherwise a
@@ -1031,7 +1186,7 @@ func (s *Service) end(p *port, h *host, why string) {
 		s.Log.Printf("802.1X: %s: %s is out: %s", p.dev, h.mac, why)
 	}
 	s.fresh(h)
-	h.in, h.fallback, h.must, h.probing, h.vlan, h.until, h.renew, h.eap = false, false, false, false, 0, time.Time{}, false, false
+	h.in, h.fallback, h.must, h.probing, h.vlan, h.until, h.renew, h.eap, h.name = false, false, false, false, 0, time.Time{}, false, false, ""
 }
 
 func (s *Service) endAll(p *port, why string) {

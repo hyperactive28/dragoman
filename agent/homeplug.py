@@ -1,9 +1,13 @@
 """Read a two-station plctool -m snapshot. No raw socket or device commands in the agent."""
+import logging
 import os
 import re
 import time
 
 from backend import Backend
+
+log = logging.getLogger("dragoman.switch")
+MAX_AGE = 90
 
 
 def pair_rates(text, first, second):
@@ -21,9 +25,9 @@ def pair_rates(text, first, second):
             raise ValueError("expected a single peer")
         speeds = []
         for direction in ("tx", "rx"):
-            match = re.fullmatch(r"([0-9]{1,5}) mbps primary", fields.get("station->avgphydr_" + direction, ""))
+            match = re.fullmatch(r"([0-9]{1,5}) mbps (?:primary|alternate)", fields.get("station->avgphydr_" + direction, ""))
             if not match:
-                raise ValueError("missing or invalid primary PHY rate")
+                raise ValueError("missing or invalid PHY rate")
             speeds.append(int(match[1]))
         rates[source] = (fields.get("station->mac"), speeds)
     if (first == second or set(rates) != {first, second} or
@@ -39,31 +43,42 @@ class HomePlugBackend(Backend):
         self.path = path
         self.pair = first.lower(), second.lower()
         self.rates = None
+        self.sampled_at = None
+        self.error = None
 
     def tick(self):
-        self.rates = None
         try:
             with open(self.path, encoding="ascii") as snapshot:
                 stat = os.fstat(snapshot.fileno())
-                if stat.st_size > 65536 or not 0 <= time.time() - stat.st_mtime <= 90:
+                if stat.st_size > 65536 or not 0 <= time.time() - stat.st_mtime <= MAX_AGE:
+                    self.rates = None
                     raise ValueError("oversized or expired snapshot")
-                self.rates = pair_rates(snapshot.read(65536), *self.pair)
+                rates = pair_rates(snapshot.read(65536), *self.pair)
         except (OSError, ValueError) as exc:
-            self.error = str(exc)
+            # plctool can exit successfully with only one reply. Never extend the original deadline.
+            if self.sampled_at is None or not 0 <= time.time() - self.sampled_at <= MAX_AGE:
+                self.rates = None
+            self.table_stale = True
+            if self.error != str(exc):
+                self.error = str(exc)
+                log.info("HomePlug snapshot rejected: %s", self.error)
+            return
+
+        changed = rates != self.rates or self.error is not None
+        self.table_stale = self.sampled_at == stat.st_mtime
+        self.sampled_at, self.rates, self.error = stat.st_mtime, rates, None
+        if changed:  # UniFi can replace the reported port names after adoption.
+            log.info("HomePlug PHY: %s", "; ".join(p["name"] for p in self.table()))
 
     def offline(self):
         return self.rates is None
 
     def problem(self):
-        return getattr(self, "error", "no HomePlug reading") if self.offline() else None
+        return (self.error or "no HomePlug reading") if self.offline() else None
 
     def table(self):
         return [dict(port_idx=i, name=f"PLC {i} TX {tx} RX {rx} Mbps", up=True, enable=True,
                      mac_table=[]) for i, (tx, rx) in enumerate(self.rates or (), 1)]
-
-    def inform(self, body):
-        body["if_table"] = []  # no measured Ethernet negotiation or counters
-        return body
 
     def environment(self):
         return dict(has_temperature=False, general_temperature=None, has_fan=False, fan_level=None)

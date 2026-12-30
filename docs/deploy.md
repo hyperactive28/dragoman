@@ -4,15 +4,15 @@ One container per switch. Each container is one UniFi device to the controller: 
 volume, its own address for the adoption SSH login. The image is built from `agent/`; CI publishes it to the
 repository's GitHub container registry for every `v*` tag (`.github/workflows/ci.yml`), for amd64 and arm64:
 
-    docker pull ghcr.io/wmcparla/dragoman:0.23.0      # a release; tags 0.23.0 and 0.23 (the latest 0.23.x)
+    docker pull ghcr.io/wmcparla/dragoman:0.25.0      # a release; tags 0.25.0 and 0.25 (the latest 0.25.x)
     docker build -t dragoman agent/                  # or build it yourself
 
 `examples/one-switch.yaml` runs one container for one switch (the README's quick start). `examples/compose.yaml` runs two Catalysts for a controller elsewhere on the network: `switch-a.env` and
 `switch-b.env` hold each one's settings, `secrets/` its login (`secrets/switch-a.env.example` shows the form). Copy
 the folder, fill in the files, `docker compose up -d`, check the log for the commands the agent would send (it starts
 with `CISCO_APPLY=0`), then adopt each device in the controller. For another switch, start from its settings file in the same
-folder: `mikrotik.env`, `mikrotik-swos.env`, `tplink.env`, `horaco.env`, `rtlplayground.env`, `juniper.env`,
-`icx.env`, `edgeswitch.env`, `sg350.env` or `snmp.env`.
+folder: `mikrotik.env`, `mikrotik-swos.env`, `mikrotik-swos-full.env`, `tplink.env`, `zyxel.env`, `horaco.env`, `rtlplayground.env`, `juniper.env`,
+`icx.env`, `edgeswitch.env`, `sg350.env`, `snmp.env`, `netgear_nsdp.env`, `netgear_web.env` or `mobilityexpress.env`. With `sg200.env`, [make and mount its login file](sg200.md) instead of putting a password in an env file.
 
 ## The image
 
@@ -92,11 +92,12 @@ Wherever the agent listens on 22 itself, the container needs
 the host's own.
 
 A real-hardware backend also needs a route to the switch's management address (`CISCO_HOST`: HTTPS for RESTCONF and
-SSH for the CLI; `ROUTEROS_HOST`: HTTPS; `SWOS_HOST`, `TPLINK_HOST`, `HORACO_HOST` and `RTLP_HOST`: HTTP; `JUNOS_HOST`, `FASTIRON_HOST` and `EDGESWITCH_HOST`: SSH;
+SSH for the CLI; `ROUTEROS_HOST`: HTTPS; `SWOS_HOST`, `TPLINK_HOST`, `ZYXEL_HOST`, `NETGEAR_WEB_HOST`, `HORACO_HOST` and `RTLP_HOST`: HTTP; `JUNOS_HOST`, `FASTIRON_HOST` and `EDGESWITCH_HOST`: SSH;
 `SNMP_HOST`: UDP 161) and, with `CONTROLLER_URL`, HTTPS to the controller's API. Manage a Catalyst out of band, through
 its management port (GigabitEthernet0/0 in Mgmt-vrf, as `cisco/base-config.txt` sets it): nothing the agent writes is
 on that path. Managed in band (through an SVI), the agent does not offer routing on it and keeps SSH and HTTPS to
-the management address open in its ACL, so no UniFi setting can cut it off (`docs/cisco.md`, "Management").
+the management address open in its ACL. Set `CISCO_UPLINK` as well: only then is a config that could cut the agent off at
+that port not sent (`docs/cisco.md`, "Management").
 
 ## Secrets
 
@@ -105,7 +106,7 @@ to the settings file. Never put them in `compose.yaml`, the image or a build arg
 
 | Setting | What |
 |---|---|
-| `CISCO_PW`, `ROUTEROS_PW`, `SWOS_PW`, `TPLINK_PW`, `HORACO_PW`, `RTLP_PW`, `JUNOS_PW`, `FASTIRON_PW`, `EDGESWITCH_PW` | the switch's login |
+| `CISCO_PW`, `ROUTEROS_PW`, `SWOS_PW`, `TPLINK_PW`, `ZYXEL_PW`, `NETGEAR_WEB_PW`, `HORACO_PW`, `RTLP_PW`, `JUNOS_PW`, `FASTIRON_PW`, `EDGESWITCH_PW` | the switch's login |
 | `FASTIRON_ENABLE_PW`, `EDGESWITCH_ENABLE_PW` | an ICX's or an EdgeSwitch's `enable` password, if it asks for one |
 | `SNMP_COMMUNITY` | the switch's read-only SNMP community |
 | `CONTROLLER_API_KEY` or `CONTROLLER_PASS` | the controller's API key or admin password (only with `CONTROLLER_URL`) |
@@ -137,7 +138,7 @@ the two differ or when the code reads a variable that is not in it.
 |---|---|---|---|
 | `INFORM_URL` | `http://controller:8080/inform` | all | The controller's inform URL, `http://<controller>:8080/inform`. |
 | `STATE_DIR` | `/state` | all | Where the agent keeps its key, the controller's config texts, its message log, the heartbeat and the switch's pinned identity. Mount a volume here; it must be writable by the container's user (uid 1000). |
-| `DEVICE_BACKEND` | `sim` | all | `homeplug` (read-only powerline pair, `docs/homeplug.md`), `sim` (a simulated switch with made-up traffic), `cisco` (a Catalyst, `docs/cisco.md`), `routeros` (a MikroTik, `docs/routeros.md`), `swos` (a MikroTik on SwOS Lite, `docs/swos.md`), `tplink` (a TP-Link Easy Smart, `docs/tplink.md`), `horaco` (a Horaco or the same switch under another brand, `docs/horaco.md`), `rtlplayground` (an RTL8372 or RTL8373 switch on RTLPlayground, `docs/rtlplayground.md`), `junos` (a Juniper EX or QFX, `docs/junos.md`), `fastiron` (a Brocade or Ruckus ICX, `docs/fastiron.md`), `edgeswitch` (a Ubiquiti EdgeSwitch, `docs/edgeswitch.md`), `sg350` (a Cisco of the 350 and 550 series, `docs/sg350.md`) or `snmp` (TP-Link Omada, Netgear and others, read-only but for the GS348T and older Catalysts, `docs/snmp.md`). |
+| `DEVICE_BACKEND` | `sim` | all | `sim` (a simulated switch with made-up traffic), `cisco` (a Catalyst, `docs/cisco.md`), `routeros` (a MikroTik, `docs/routeros.md`), `swos` (a MikroTik on SwOS Lite, `docs/swos.md`), `swos_full` (a MikroTik on full SwOS, `docs/swos_full.md`), `homeplug` (a read-only powerline pair, `docs/homeplug.md`), `tplink` (a TP-Link Easy Smart, `docs/tplink.md`), `zyxel` (a Zyxel GS1200, `docs/zyxel.md`), `netgear_web` (a Netgear GS308Ev4, `docs/netgear_web.md`), `horaco` (a Horaco or the same switch under another brand, `docs/horaco.md`), `rtlplayground` (an RTL8372 or RTL8373 switch on RTLPlayground, `docs/rtlplayground.md`), `junos` (a Juniper EX or QFX, `docs/junos.md`), `fastiron` (a Brocade or Ruckus ICX, `docs/fastiron.md`), `edgeswitch` (a Ubiquiti EdgeSwitch, `docs/edgeswitch.md`), `sg200` (an eight-port Cisco SG200, read-only, `docs/sg200.md`), `sg350` (a Cisco of the 350 and 550 series, `docs/sg350.md`), `linuxbridge` (a Linux bridge, read-only, `docs/linuxbridge.md`), `snmp` (TP-Link Omada, Netgear and others, read-only but for the GS348T and older Catalysts, `docs/snmp.md`), `netgear_nsdp` (a Netgear ProSAFE Plus over NSDP, `docs/netgear-nsdp.md`) or `mobilityexpress` (an access point of a Cisco Mobility Express, `docs/mobilityexpress.md`). |
 | `DEVICE_MAC` | required | all | The device's identity. Use a Ubiquiti OUI (recent Protect releases refuse other prefixes and Network may follow) with the low three bytes derived from something stable, e.g. a hash of the switch's serial. A new MAC is a new device: the controller adopts it again. Two agents with one MAC are one device to the controller, so there is no default. |
 | `DEVICE_MODEL` | `US24PRO` | all | The UniFi model code it poses as (`docs/testing.md` has tested choices). It also picks the bootloader, board revision and manufacturer reported (`docs/protocol.md`, "Hardware identity"). |
 | `DEVICE_MODEL_DISPLAY` | `USW-Pro-24-PoE` | all | The model's display name. |
@@ -202,18 +203,21 @@ the two differ or when the code reads a variable that is not in it.
 | `ROUTEROS_READ_ONLY` | `0` | routeros | `1` only shows the switch: nothing is ever sent that could change it, the controller is offered no switch feature, and its config is ignored (`docs/routeros.md`, "Read-only"). |
 | `ROUTEROS_READ_EVERY` | `0` | routeros | Seconds between readings of the switch, for one with a slow CPU; `0` reads it before every inform. |
 | `ROUTEROS_UPLINK` | unset | routeros | UniFi port number of the uplink (unset or `0`: the port the agent takes it to be). |
+| `ROUTEROS_PROTECT` | unset | routeros | UniFi port numbers the agent must never change, e.g. `1,5-7`: a config that would change anything on one is refused whole (`docs/routeros.md`, "Ports it must not change"). |
 | `ROUTEROS_ROLLBACK` | `60` | routeros | Seconds after which the switch undoes a change the agent has not confirmed (`docs/routeros.md`, "Applying"). |
 | `ROUTEROS_ALLOW_REBOOT` | `0` | routeros | `1` lets the controller's Restart restart the switch (its login needs the `reboot` policy). |
 | `ROUTEROS_POE` | `0` | routeros | The switch's PoE budget in watts, which turns PoE on in the controller; `0` leaves PoE alone. Written from MikroTik's manual and never run on a switch (`docs/routeros.md`, "PoE"). |
 | `ROUTEROS_REPIN` | `0` | routeros | `1` replaces the pinned TLS certificate with what the switch presents next, once per start; unset it afterwards. |
-| `SWOS_HOST` | required | swos | The switch's management address. |
-| `SWOS_PORT` | `80` | swos | The port of its web page (HTTP only). |
-| `SWOS_USER` | required | swos | Its login, `admin` on SwOS Lite. |
-| `SWOS_PW` | required | swos | Its password. Keep it in an env file. |
+| `SWOS_HOST` | required | swos, swos_full | The switch's management address. |
+| `SWOS_PORT` | `80` | swos, swos_full | The port of its web page (HTTP only). |
+| `SWOS_USER` | required | swos, swos_full | Its login, `admin` on SwOS. |
+| `SWOS_PW` | required | swos, swos_full | Its password. Keep it in an env file. |
 | `SWOS_SFP` | `2` | swos | How many of its ports, the last ones, are SFP+ cages. |
-| `SWOS_APPLY` | `0` | swos | `1` applies the translated config; `0` only logs what differs. |
-| `SWOS_UPLINK` | unset | swos | Port number of the uplink, required with `SWOS_APPLY=1`: its untagged VLAN and link are never changed (unset or `0`: the port the agent takes it to be). |
-| `SWOS_PROTECT` | unset | swos | Ports the agent must never change, e.g. `3,5-7`: a config that would change anything on one is refused whole (`docs/swos.md`, "Where the agent may run"). |
+| `SWOS_APPLY` | `0` | swos, swos_full | `1` applies the translated config; `0` only logs what differs. |
+| `SWOS_UPLINK` | unset | swos, swos_full | Port number of the uplink, required with `SWOS_APPLY=1`: its untagged VLAN and link are never changed (unset or `0`: the port the agent takes it to be). |
+| `SWOS_PROTECT` | unset | swos, swos_full | Ports the agent must never change, e.g. `3,5-7`: a config that would change anything on one is refused whole (`docs/swos.md`, "Where the agent may run"; `docs/swos_full.md`, "Changing the switch"). |
+| `SWOS_POE_BUDGET` | `0` | swos_full | The switch's PoE budget in watts, from its data sheet (450 on a CRS328-24P-4S+), which shows PoE in the controller; `0` leaves PoE out. |
+| `SWOS_SHOW_VLANS` | `0` | swos_full | `1` tells the controller that the switch has VLANs, so its record can hold the VLANs of each port. A VLAN changed there is only logged, unless `SWOS_APPLY=1`, which always tells it. |
 | `PLC_SNAPSHOT` | required | homeplug | Read-only path to a fresh `plctool -m` snapshot. |
 | `PLC_FIRST` | required | homeplug | First adapter MAC (logical port 1). |
 | `PLC_SECOND` | required | homeplug | Second adapter MAC (logical port 2). |
@@ -224,6 +228,30 @@ the two differ or when the code reads a variable that is not in it.
 | `TPLINK_UPLINK` | required | tplink | Port number of the uplink: its untagged VLAN and link are never changed. |
 | `TPLINK_PROTECT` | unset | tplink | Ports the agent must never change, e.g. `3,5-7`: a config that would change anything on one is refused whole (`docs/tplink.md`, "Where the agent may run"). |
 | `TPLINK_APPLY` | `0` | tplink | `1` applies the translated config; `0` only logs what differs. |
+| `TPLINK_READ_ONLY` | `0` | tplink | `1` only shows the switch: the agent asks for its login and four pages, and refuses to send anything else. The controller is offered no VLANs. |
+| `ZYXEL_HOST` | required | zyxel | The switch's management address. |
+| `ZYXEL_PORT` | `80` | zyxel | The port of its web page (HTTP only). |
+| `ZYXEL_PW` | required | zyxel | Its password. It is only scrambled on the network; keep it in an env file. |
+| `ZYXEL_UPLINK` | unset | zyxel | Port number of the uplink: it never leaves a VLAN and its untagged one never changes. Unset or `0`, the agent shows the port it takes it to be, and `ZYXEL_APPLY=1` is refused. |
+| `ZYXEL_PROTECT` | unset | zyxel | Ports the agent must never change, e.g. `3,5-7`: a config that would change anything on one is refused whole (`docs/zyxel.md`, "Where the agent may run"). |
+| `ZYXEL_APPLY` | `0` | zyxel | `1` applies the translated VLANs; `0` only logs what it would send. |
+| `ZYXEL_READ_ONLY` | `0` | zyxel | `1` only shows the switch: the controller is offered no VLANs. |
+| `NETGEAR_NSDP_HOST` | required | netgear_nsdp | The switch's management address. |
+| `NETGEAR_NSDP_PORT` | `63322` | netgear_nsdp | The switch's NSDP UDP port (63322). |
+| `NETGEAR_NSDP_CLIENT_PORT` | `63321` | netgear_nsdp | The local UDP port bound for NSDP requests/replies (63321). One agent per host/port. |
+| `NETGEAR_NSDP_PW` | required | netgear_nsdp | The switch's admin password (read-only runs require it too). ASCII, at most 19 characters. It is XOR-obfuscated on the wire; keep it in an env file. |
+| `NETGEAR_NSDP_UPLINK` | required | netgear_nsdp | Port number of the uplink: its link and untagged VLAN are never changed. |
+| `NETGEAR_NSDP_UPLINK_CHASSIS_MAC` | unset | netgear_nsdp | Optional: MAC address of the device directly connected to NETGEAR_NSDP_UPLINK (for example the upstream UniFi switch). When set, the agent reports a synthetic LLDP neighbour on that port so the controller can place this switch in its topology; the GS116Ev2/JGS516PE have no LLDP. Requires NETGEAR_NSDP_UPLINK_PORT_ID. |
+| `NETGEAR_NSDP_UPLINK_PORT_ID` | unset | netgear_nsdp | Optional: the upstream device's port id for the synthetic LLDP neighbour (for a UniFi switch, e.g. `Port 2`). Required when NETGEAR_NSDP_UPLINK_CHASSIS_MAC is set. |
+| `NETGEAR_NSDP_PROTECT` | unset | netgear_nsdp | Ports the agent must never change, e.g. `3,5-7`: a config that would change anything on one is refused whole. |
+| `NETGEAR_NSDP_APPLY` | `0` | netgear_nsdp | `1` applies the translated config; `0` only logs what differs. |
+| `NETGEAR_WEB_HOST` | required | netgear_web | The switch's management address. |
+| `NETGEAR_WEB_PORT` | `80` | netgear_web | The port of its web page (HTTP only). |
+| `NETGEAR_WEB_PW` | required | netgear_web | Its password. A hash of it is sent, over plain HTTP; keep it in an env file. |
+| `NETGEAR_WEB_UPLINK` | required | netgear_web | Port number of the uplink. The switch shows nothing the agent could tell it from. |
+| `NETGEAR_WEB_SHOW_VLANS` | `0` | netgear_web | `1` tells the controller that the switch has VLANs, so its record can hold the VLANs of each port. A VLAN changed there is only logged. |
+| `NETGEAR_WEB_PROTECT` | unset | netgear_web | Ports the agent must never change, e.g. `3,5-7`: a config that would change anything on one is refused whole. |
+| `NETGEAR_WEB_APPLY` | `0` | netgear_web | `1` applies VLANs, port names and ports switched on or off; `0` only shows the switch. |
 | `HORACO_HOST` | required | horaco | The switch's management address. |
 | `HORACO_PORT` | `80` | horaco | The port of its web page (HTTP only). |
 | `HORACO_USER` | required | horaco | Its login, usually `admin`. |
@@ -232,6 +260,7 @@ the two differ or when the code reads a variable that is not in it.
 | `HORACO_PROTECT` | unset | horaco | Ports the agent must never change, e.g. `3,5-7`: a config that would change anything on one is refused whole (`docs/horaco.md`, "Where the agent may run"). |
 | `HORACO_APPLY` | `0` | horaco | `1` applies the translated config, on the switches it was tested on (`docs/horaco.md`); `0` only logs what it would send. |
 | `HORACO_READ_ONLY` | `0` | horaco | `1` only shows the switch: the controller is offered no VLANs, and its config is compared and logged. |
+| `HORACO_SHOW_VLANS` | `0` | horaco | `1` with `HORACO_READ_ONLY=1` tells the controller that the switch has VLANs, so its record can hold the VLANs of each port. A VLAN changed there is only logged. |
 | `HORACO_STP` | `0` | horaco | `1` lets the controller set spanning tree: on or off, the bridge priority and edge ports. The switch passes nothing on for half a minute when it starts (`docs/horaco.md`, "Spanning tree"). |
 | `HORACO_ALLOW_REBOOT` | `0` | horaco | `1` lets the controller's Restart restart the switch. |
 | `RTLP_HOST` | required | rtlplayground | The switch's management address. |
@@ -265,6 +294,27 @@ the two differ or when the code reads a variable that is not in it.
 | `FASTIRON_READ_ONLY` | `0` | fastiron | `1` only shows the switch: the controller is offered no VLANs, and its config is compared and logged. |
 | `FASTIRON_POE` | `0` | fastiron | `1` shows PoE (`show inline power`). UniFi then also offers PoE Off and Power Cycle, which do nothing without `FASTIRON_APPLY=1` (`docs/fastiron.md`, "PoE"). |
 | `FASTIRON_REPIN` | `0` | fastiron | `1` replaces the pinned SSH host key with what the switch presents next, once per start; unset it afterwards. |
+| `LINUXBRIDGE_HOST` | required | linuxbridge | The bridge host's address or name. |
+| `LINUXBRIDGE_PORT` | `22` | linuxbridge | Its SSH port. |
+| `LINUXBRIDGE_USER` | required | linuxbridge | The account with a forced snapshot command. |
+| `LINUXBRIDGE_KEY_FILE` | `/run/secrets/linuxbridge` | linuxbridge | Dedicated SSH private key. Mount it read-only, mode `0400` or `0600` (`docs/linuxbridge.md`). |
+| `LINUXBRIDGE_REPIN` | `0` | linuxbridge | `1` replaces the pinned SSH host key once on the next connection. Unset it afterwards. |
+| `LINUXBRIDGE_CHASSIS` | required | linuxbridge | The bridge's own LLDP chassis MAC, checked at every read. Must differ from `DEVICE_MAC`. |
+| `LINUXBRIDGE_PORTS` | required | linuxbridge | All physical bridge members in UniFi port order, e.g. `eth0,eth1`. |
+| `LINUXBRIDGE_UPLINK` | required | linuxbridge | Uplink port number, counting from 1 in `LINUXBRIDGE_PORTS`. Its clients are omitted. |
+| `LINUXBRIDGE_NATIVE_VLAN` | unset | linuxbridge | VLAN to report for every address learned on the base bridge, also from a tagged VLAN that has no VLAN interface there (`docs/linuxbridge.md`). Omit to show only addresses learned on VLAN interfaces. |
+| `SG200_HOST` | required | sg200 | The switch's management IPv4 address. HTTP on a trusted network only. |
+| `SG200_PORT` | `80` | sg200 | Its HTTP port. |
+| `SG200_USER` | required | sg200 | The login used with `tools/sg200-login.py`. |
+| `SG200_LOGIN_FILE` | `/run/secrets/sg200.json` | sg200 | The private file from `tools/sg200-login.py`. Mount it read-only (`docs/sg200.md`). |
+| `SG200_CHASSIS` | required | sg200 | The MAC on System Summary. Checked at every read, distinct from `DEVICE_MAC`. |
+| `SG200_READ_EVERY` | `60` | sg200 | Seconds between reads (30-300). |
+| `SG200_POE` | `0` | sg200 | `1` shows PoE on the SG200-08P. The agent cannot change it. |
+| `SG200_UPLINK` | required | sg200 | Local uplink port, 1-8. Addresses learned here are left out of the client list. |
+| `SG200_UPLINK_MAC` | unset | sg200 | Optional MAC of the neighbouring switch, for the topology map. |
+| `SG200_UPLINK_PORT` | unset | sg200 | Port on that neighbour. Set with `SG200_UPLINK_MAC`. |
+| `SG200_UPLINK_SOURCE` | unset | sg200 | The address to look for on the uplink if the neighbour sends from a different MAC. |
+| `SG200_UPLINK_VLAN` | `1` | sg200 | The VLAN on which to look for that address. |
 | `SG350_HOST` | required | sg350 | The switch's management address. |
 | `SG350_PORT` | `22` | sg350 | Its SSH port. |
 | `SG350_USER` | required | sg350 | Its login (`docs/sg350.md`). |
@@ -295,7 +345,7 @@ the two differ or when the code reads a variable that is not in it.
 | `EPC_EMAIL` | required | engenius | EPC login email. |
 | `EPC_PASSWORD` | required | engenius | EPC login password. |
 | `EPC_TIMEZONE` | `UTC` | engenius | Timezone header sent to `/api/v1/user/auth`. |
-| `EPC_TLS_PIN` | `0` | engenius | `1` pins a self-signed TLS certificate on first use (`pin.py`) instead of validating against system CAs. |
+| `EPC_TLS_PIN` | `0` | engenius | `1` pins a self-signed TLS certificate on first use (`pin.py`) instead of validating against system CAs. Needs an `https://` `EPC_URL`. |
 | `EPC_REPIN` | `0` | engenius | `1` replaces the pinned TLS certificate once per start (when `EPC_TLS_PIN=1`); unset it afterwards. |
 | `EPC_AP_MAC` | unset | engenius | Target AP MAC address on EPC (recommended when EPC manages multiple APs). |
 | `EPC_AP_ID` | unset | engenius | Target AP ID on EPC (alternative to `EPC_AP_MAC`). |
@@ -306,7 +356,7 @@ the two differ or when the code reads a variable that is not in it.
 | `SNMP_HOST` | required | snmp | The switch's management address. |
 | `SNMP_PORT` | `161` | snmp | Its SNMP port. |
 | `SNMP_COMMUNITY` | required | snmp | Its read-only SNMPv2c community. It travels in clear text; keep it in an env file. |
-| `SNMP_PORTS` | `auto` | snmp | `auto` (every Ethernet interface but a Catalyst's `Fa0`, in the switch's order) or interface numbers (ifIndex), UniFi port 1 first, e.g. `1-24,49-52`. The agent logs the map it uses. |
+| `SNMP_PORTS` | `auto` | snmp | `auto` (every Ethernet interface but a Catalyst's `Fa0` and VLAN interfaces, in the switch's order) or interface numbers (ifIndex), UniFi port 1 first, e.g. `1-24,49-52`. The agent logs the map it uses. |
 | `SNMP_UPLINK` | unset | snmp | UniFi port number of the uplink (unset or `0`: the port the agent takes it to be). |
 | `SNMP_POE` | `0` | snmp | `1` shows PoE. UniFi then also offers PoE Off and Power Cycle, which work only on a Catalyst with `CATALYST_APPLY=1` (`docs/snmp.md`, "PoE"). |
 | `GS348T_CONTROL` | `0` | snmp | `1` lets the controller change a Netgear GS348T: VLANs, port on or off, port names (`docs/gs348t.md`). |
@@ -321,6 +371,13 @@ the two differ or when the code reads a variable that is not in it.
 | `CATALYST_SAVE` | `0` | snmp | `1` saves the switch's config after a change, everything it runs included. `0`: a restart of the switch brings back what was saved before. |
 | `CATALYST_PROTECT` | unset | snmp | Ports that must never change, e.g. `3,5-7`: a config that would change one is refused. |
 | `CATALYST_MAX_PORTS` | `8` | snmp | Refuse a config that changes the untagged VLAN, the kind (access or trunk) or the state of more ports than this at once. |
+| `MOBILITYEXPRESS_HOST` | required | mobilityexpress | The Mobility Express's own address (its web page's), not the access point's. |
+| `MOBILITYEXPRESS_PORT` | `22` | mobilityexpress | Its SSH port. |
+| `MOBILITYEXPRESS_USER` | required | mobilityexpress | Its login (`docs/mobilityexpress.md`). |
+| `MOBILITYEXPRESS_PW` | required | mobilityexpress | Its password. Keep it in an env file. |
+| `MOBILITYEXPRESS_AP` | required | mobilityexpress | The access point this agent shows, by its name in `show ap summary`. Each one needs an agent of its own. |
+| `MOBILITYEXPRESS_APPLY` | `0` | mobilityexpress | `1` sets the channel, width and power of the access point's radios as the controller has them, and blinks its LED; `0` only logs what it would send. |
+| `MOBILITYEXPRESS_REPIN` | `0` | mobilityexpress | `1` replaces the pinned SSH host key with what the Mobility Express presents next, once per start; unset it afterwards. |
 <!-- env-table:end -->
 
 ## Health
@@ -331,7 +388,8 @@ after a 120 s start period) fails when
 
 - the file is older than `HEARTBEAT_MAX_AGE` (300 s): the loop is stuck or never started;
 - the switch behind the agent is not served: RESTCONF reads have failed for `CISCO_STALE_MAX` (600 s), or the
-  switch's pinned TLS certificate or SSH host key was refused (`docs/cisco.md`, "Identity pinning").
+  switch's pinned TLS certificate or SSH host key was refused (`docs/cisco.md`, "Identity pinning");
+- no inform can be made from what the switch answered. The log says why, once an hour; the agent tries again every 15 s.
 
 A controller that does not answer leaves the container healthy, because restarting the agent would not fix it. The
 check's output says how the last inform went, and the problem when there is one:

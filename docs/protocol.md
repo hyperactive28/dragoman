@@ -41,8 +41,10 @@ What the controller uses from them, as far as tested:
   10G, 1048576 autonegotiation.
 - The uplink speed shown in the device list is the speed of the port flagged `is_uplink`.
 - Clients are placed on the deepest switch whose port MAC table holds their MAC.
-- Topology links come from `lldp_table`: an entry whose `chassis_id` is a known device's MAC places this device
-  under that one, on `port_id`.
+- A switch's `lldp_table` can place it under the parent matching `chassis_id` while the link still lacks the
+  parent's port number. On [Network 10.6.109 and 11.1.65](https://github.com/wmcparla/dragoman/issues/207#issuecomment-8170510900),
+  sending the integer `uplink_remote_port` on the child's `eth0` row in `if_table` changed `0 → 6` to `19 → 6`.
+  The parent's own LLDP entry for the child takes precedence.
 - An LLDP neighbour is also recognised by a device's `service_mac` (a UniFi switch sends its LLDP frames from that address, its
   MAC plus one). In the lab (10.6.109 and 11.1.65) a switch whose neighbour knew it by a MAC other than `mac` was drawn twice, as
   itself and as an unknown switch, without the neighbour's port. With that MAC as `service_mac` it was drawn once, on the right port.
@@ -60,6 +62,12 @@ the inform's time minus that entry's `uptime`. In the lab three simulated client
 `assoc_time` equal to the agent's first sight of them, to the second, and `latest_assoc_time` did not move over
 seven minutes and two agent restarts. disunified found that an `uptime` of 0 moves `latest_assoc_time` on every
 inform and makes each controller restart look like every client reconnecting.
+
+An entry can also carry `ip`, `hostname` and `1x_identity`, the user name of an 802.1X client: disunified's captures of a USW ECS Aggregation
+(firmware 4.0.1.995) have all three on every entry, `1x_identity` always empty; their ports have no 802.1X fields. No capture shows it filled. In the lab
+(2026-12-29, 10.6.109 and 11.1.65, a simulated switch with 802.1X on for the site and the ports) `ip` and `hostname` reached the client's record and a
+filled `1x_identity` did not: it was in no field of `stat/sta`, `rest/user` or `stat/alluser`. A capture of an inform from a UniFi switch with 8.0.11
+or later and a signed-in 802.1X client would show whether it is this field.
 
 The agent keeps a learn time per (MAC, VLAN, port) for backends that have none (`agent/mactimes.py`): first
 sight, kept in `STATE_DIR/mac-learned.json` (mode 0600, rewritten only when the set of addresses changes) so a
@@ -186,12 +194,15 @@ simulated switch, adopted over inform):
   answer sealed with the public default key (anyone on the path between the agent and the controller can make one)
   is ignored as unreadable, whatever it asks (`setdefault`, a config, a reboot). So is one whose flags do not say
   encrypted with AES-GCM: the flags are the sender's word, and an answer that calls itself unencrypted needs no key
-  at all. An answer to the default key that arrives after an adoption over SSH is ignored too.
+  at all. An answer to the default key is ignored too once the device is adopted over SSH, also when the agent was
+  already working on it.
 - **No answer twice.** Every answer but a noop carries the controller's clock, `server_time_in_utc` in milliseconds
   (all 240 the lab agents logged on 10.6.109 and 11.2.51). On an adopted key the agent takes only one newer than the
-  last, so a recorded config or `setdefault` cannot be played back. The mark is kept in `state.json`, never more than
-  five minutes ahead of the agent's own clock, and starts again with each adoption. A controller whose clock is set
-  back is ignored (logged) until it passes the mark.
+  last, so a recorded config or `setdefault` cannot be played back. The mark is kept in `state.json` and starts again
+  with each adoption. A controller whose clock is set back is ignored (logged) until it passes the mark. One that was
+  more than five minutes ahead is heard again at once when its clock is right by the agent's own, but only if the host
+  sets that from a time server (`timedatectl` says "System clock synchronized: yes"): otherwise the agent cannot
+  tell it from a recording.
 - **An answer has 30 seconds**, however slowly it arrives, and one that is not HTTP is logged like a failed inform.
 - **Forget.** Forgetting an adopted device in the controller, four trials: in three the next inform got `setdefault`
   once, and a device told to ignore it got HTTP 400 with an empty body on every later inform; in the first (the
@@ -468,6 +479,7 @@ implements `tick()`, `table()` and `apply(system_cfg)`, and overrides what its h
 | `tick()` | housekeeping between informs (drift checks, retries) |
 | `table()` | the port table: link, speed, counters, MAC table, STP state per port (PoE fields are added by the agent) |
 | `system()`, `lldp()`, `environment()` | uptime, CPU and memory; LLDP neighbours; temperature, fan and other top-level fields |
+| `uplink_remote_port` | the port number on the parent switch, or `None` to leave it out of `if_table` |
 | `inform(body)` | the finished inform, for a device that is no switch (`accesspoint.AccessPoint`) to put its own tables in |
 | `keep(system_cfg)` | what to save of the config, to apply at the next start; all of it unless overridden |
 | `apply(system_cfg)` | configure the switch; True, False (refused lines) or None (broke off); the cfgversion is reported only after True. A PoE backend applies the `poe` lines with `apply_poe()` |
@@ -480,7 +492,7 @@ implements `tick()`, `table()` and `apply(system_cfg)`, and overrides what its h
 
 A port not in `poe_ports()` reports `port_poe: false` and `poe_caps: 0`, so the controller offers no PoE controls
 and no power cycle for it; `total_max_power` is `poe_budget()` (0 without PoE). Which backends have PoE on a switch is
-in the README's feature table. The simulated one has PoE on its copper ports (`DEVICE_POE_PORTS`, `DEVICE_POE_CAPS`, `DEVICE_POE_BUDGET`): made-up
+in `docs/features.md`. The simulated one has PoE on its copper ports (`DEVICE_POE_PORTS`, `DEVICE_POE_CAPS`, `DEVICE_POE_BUDGET`): made-up
 powered devices on half its connected ports, a steady draw each, power given to the lowest port numbers first
 while the budget lasts, and a port whose device has no power (PoE off, a power cycle, over budget) reports its
 link down.
@@ -624,6 +636,10 @@ The agent does the same (`agent/devauth.py`): once a `system_cfg` with a `users.
 enabled accounts with a real crypt hash and a login shell are accepted (the hash is verified with passlib), and
 `sshd.auth.passwd=disabled` refuses passwords. `setdefault` brings the factory login back. A `system_cfg` with no
 `users.` lines leaves the factory login in place.
+
+A session opened with the site's login ends when that login does: after a `setdefault`, or once a `system_cfg` has another
+password hash for its user, no such user, or `sshd.auth.passwd=disabled`. At most 8 sessions from one address and 32 in
+all stay open; one more closes the oldest.
 
 Commands are parsed for `set-adopt` / `set-inform` and answered with exit 0; their URL is taken only if it passes
 the checks under "Lifecycle" (the key is taken either way, if it is 32 hex digits). An adopted device takes them

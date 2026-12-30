@@ -94,6 +94,7 @@ class _MockState:
         self.cut_on = None      # a command after which it closes every connection without an answer
         self.cut_for = 1000     # so many connections
         self.cut = 0
+        self.odd = []           # what /ports.json answers once commands were sent, one after the other
 
 
 def _make_handler(state):
@@ -133,7 +134,7 @@ def _make_handler(state):
             if parsed.path == "/information.json":
                 self._send_json(SAMPLE_INFO)
             elif parsed.path == "/ports.json":
-                self._send_json(state.ports)
+                self._send_json(state.odd.pop(0) if state.cmds and state.odd else state.ports)
             elif parsed.path == "/traffic.json":
                 self._send_json(SAMPLE_TRAFFIC)
             elif parsed.path == "/poe.json":
@@ -218,9 +219,9 @@ def _make_handler(state):
                         elif parts[3] == "off":
                             row["admin"] = False
                             row["on"] = False
-            elif parts[0] == "vlan" and len(parts) >= 3:
+            elif parts[0] == "vlan" and len(parts) >= 2:   # without a port too: only the CPU port, which no page shows, stays in it
                 vid = int(parts[1])
-                if parts[2] == "d":
+                if parts[2:] == ["d"]:
                     state.vlans.pop(vid, None)
                     return
                 untagged, tagged = [], []
@@ -431,8 +432,9 @@ class TestRtlPlaygroundHttpIntegration(unittest.TestCase):
             os.environ.update({"FIRST_PUSH": "hold", "RTLP_APPLY": apply})
             with self.subTest(apply=apply), tempfile.TemporaryDirectory() as state:
                 b = rtlplayground.RtlPlaygroundBackend(state, mac="02:00:00:00:00:01")
-                self.assertEqual(b.apply(self.MATCHING + "switch.port.1.poe=shutdown\n"), lifecycle.HELD)
+                self.assertEqual(b.apply(self.MATCHING + "switch.port.1.poe=shutdown\n"), lifecycle.HELD if apply == "1" else True)
                 self.assertTrue(b.first.held)
+                self.assertFalse(b.power_cycle(1))
                 self.assertEqual(self.state.cmds, [])
                 self.assertTrue(b.apply(self.MATCHING))
                 self.assertFalse(b.first.held)
@@ -500,6 +502,110 @@ class TestRtlPlaygroundHttpIntegration(unittest.TestCase):
         with mock.patch.object(rtlplayground, "CONFIRM", 0.3), mock.patch.object(polled.time, "sleep"):
             self.assertIs(b.apply(self.MOVED), False)
         self.assertEqual(self.running(), before)
+
+    def test_an_odd_answer_after_a_change_leads_to_the_undo(self):
+        before = self.running()
+        for odd in ({"error": "busy"}, [{"name": "no number"}], [{"port": None}], ["port 1"], 7):
+            with self.subTest(odd), tempfile.TemporaryDirectory() as state:
+                self.state.cmds.clear()
+                self.state.odd, self.state.deaf_to = [odd] * 2, "poe port 2 off"   # the check and the first try of the undo
+                b = rtlplayground.RtlPlaygroundBackend(state, mac="02:00:00:00:00:01")
+                with mock.patch.object(rtlplayground, "CONFIRM", 0.001), mock.patch.object(polled.time, "sleep"):
+                    b.differs = lambda want, seconds, d=b.differs: d(want, seconds if self.state.odd else 0.3)
+                    self.assertIs(b.apply(self.MOVED), False)
+                self.assertEqual(self.running(), before)
+
+    def test_a_change_that_breaks_off_anywhere_is_put_back(self):
+        # After the first command port 2 has left VLAN 1, and its PVID still names it. Ignored, it leaves port 2 in both VLANs.
+        before = self.running()
+        for how in ("deaf_to", "cut_on"):
+            for cmd in ("vlan 1 1 3 4 5 6", "vlan 40 2 6t", "pvid 2 40", "port 2 name Cam2", "poe port 2 off"):
+                with self.subTest(how, cmd=cmd), tempfile.TemporaryDirectory() as state:
+                    setattr(self.state, how, cmd)
+                    self.state.cut_for = 1
+                    b = rtlplayground.RtlPlaygroundBackend(state, mac="02:00:00:00:00:01")
+                    with mock.patch.object(rtlplayground, "CONFIRM", 0.3), mock.patch.object(polled.time, "sleep"):
+                        self.assertIs(b.apply(self.MOVED), False)
+                    self.assertEqual(self.running(), before)
+
+    def test_the_undo_empties_vlan_1_again(self):
+        ports = [1, 2, 3, 4, 5, 6]
+        self.state.mgmt_vlan, self.state.deaf_to = 20, "pvid 4 1"
+        self.state.vlans = {1: {"untagged_members": [], "tagged_members": [], "name": "default", "pvid": []},
+                            20: {"untagged_members": ports, "tagged_members": [], "name": "lan", "pvid": list(ports)}}
+        b = rtlplayground.RtlPlaygroundBackend(self.tmp.name, mac="02:00:00:00:00:01")
+        cfg = "\n".join(["switch.vlan.1.id=1", "switch.vlan.2.id=20",
+                         *(f"switch.port.{i}.pvid={1 if i in (3, 4) else 20}" for i in ports)]) + "\n"
+        before = self.running()
+        with mock.patch.object(rtlplayground, "CONFIRM", 0.3), mock.patch.object(polled.time, "sleep"):
+            self.assertIs(b.apply(cfg), False)
+        self.assertIn("vlan 1", self.state.cmds)
+        self.assertNotIn("vlan 1 d", self.state.cmds)
+        self.assertEqual(self.running(), before)
+
+    def test_the_undo_keeps_a_port_that_was_in_two_untagged_vlans(self):
+        # Port 5 has PVID 20 and is untagged in VLAN 1 too: going by the PVIDs, VLAN 1 is empty.
+        ports = [1, 2, 3, 4, 5, 6]
+        self.state.mgmt_vlan, self.state.deaf_to = 20, "pvid 4 1"
+        self.state.vlans = {1: {"untagged_members": [5], "tagged_members": [], "name": "default", "pvid": []},
+                            20: {"untagged_members": ports, "tagged_members": [], "name": "lan", "pvid": list(ports)}}
+        before = self.running()
+        b = rtlplayground.RtlPlaygroundBackend(self.tmp.name, mac="02:00:00:00:00:01")
+        cfg = "\n".join(["switch.vlan.1.id=1", "switch.vlan.2.id=20",
+                         *(f"switch.port.{i}.pvid={1 if i in (3, 4) else 20}" for i in ports)]) + "\n"
+        with mock.patch.object(rtlplayground, "CONFIRM", 0.3), mock.patch.object(polled.time, "sleep"):
+            self.assertIs(b.apply(cfg), False)
+        self.assertEqual(self.running(), before)
+
+    def test_a_port_left_in_its_old_vlan_is_seen_and_named(self):
+        self.state.deaf_to = "vlan 1 1 3 4 5 6"
+        b = rtlplayground.RtlPlaygroundBackend(self.tmp.name, mac="02:00:00:00:00:01")
+        with mock.patch.object(rtlplayground, "CONFIRM", 0.3), mock.patch.object(polled.time, "sleep"), \
+                self.assertLogs("dragoman.rtlplayground", "INFO") as said:
+            self.assertIs(b.apply(self.MOVED), False)
+        self.assertIn("VLAN 1: members 1 2 3 4 5 6 -> 1 3 4 5 6", "\n".join(said.output))
+
+    def test_a_protected_port_or_the_uplink_keeps_its_other_untagged_vlan(self):
+        # Port 4 has PVID 20 and is untagged in VLAN 1 too, which moving port 2 writes. Or in VLAN 30, which it deletes.
+        for name in ("RTLP_PROTECT", "RTLP_UPLINK", None):
+            for other in (1, 30):
+                with self.subTest(name, other=other), tempfile.TemporaryDirectory() as state, \
+                        mock.patch.dict(os.environ, {name: "4"} if name else {}):
+                    self.state.cmds.clear()
+                    self.state.vlans = {
+                        1: {"untagged_members": [1, 2, 3, 5, 6] + [4] * (other == 1), "tagged_members": [], "name": "", "pvid": [1, 2, 3, 5, 6]},
+                        20: {"untagged_members": [4], "tagged_members": [6], "name": "", "pvid": [4]}}
+                    if other == 30:
+                        self.state.vlans[30] = {"untagged_members": [4], "tagged_members": [], "name": "", "pvid": []}
+                    b = rtlplayground.RtlPlaygroundBackend(state, mac="02:00:00:00:00:01")
+                    cfg = self.MOVED.replace("switch.port.4.pvid=1", "switch.port.4.pvid=20")
+                    traffic = [dict(t, link="1000M") for t in SAMPLE_TRAFFIC]
+                    with mock.patch.object(b.client, "traffic", return_value=traffic), \
+                            self.assertLogs("dragoman.rtlplayground", "INFO") as said:
+                        self.assertIs(b.apply(cfg), name is None)
+                    if name:
+                        self.assertEqual(self.state.cmds, [])
+                        self.assertIn(f"port 4 ({name}) would leave VLAN {other} (untagged)", "\n".join(said.output))
+                    else:
+                        self.assertIn("vlan 1 1 3 5 6" if other == 1 else "vlan 30 d", self.state.cmds)
+
+    def test_the_uplink_may_still_get_a_tagged_vlan(self):
+        with mock.patch.dict(os.environ, RTLP_UPLINK="6"):
+            b = rtlplayground.RtlPlaygroundBackend(self.tmp.name, mac="02:00:00:00:00:01")
+        self.assertTrue(b.apply(self.MOVED))
+        self.assertIn("vlan 40 2 6t", self.state.cmds)
+
+    def test_a_port_in_two_untagged_vlans_is_left_alone_at_rest(self):
+        self.state.vlans[20]["untagged_members"] = [2]
+        b = rtlplayground.RtlPlaygroundBackend(self.tmp.name, mac="02:00:00:00:00:01")
+        self.assertTrue(b.apply(self.MATCHING))
+        self.assertEqual(self.state.cmds, [])
+
+    def test_a_change_that_goes_through_sends_what_it_did(self):
+        b = rtlplayground.RtlPlaygroundBackend(self.tmp.name, mac="02:00:00:00:00:01")
+        self.assertTrue(b.apply(self.MOVED))
+        self.assertEqual(self.state.cmds, ["vlan 1 1 3 4 5 6", "vlan 40 2 6t", "pvid 2 40", "port 2 name Cam2", "poe port 2 off"])
+        self.assertEqual(b._sent, {})
 
     def test_a_port_the_switch_does_not_have_sends_nothing(self):
         for name in ("RTLP_UPLINK", "RTLP_PROTECT"):

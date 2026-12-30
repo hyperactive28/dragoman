@@ -21,6 +21,8 @@ for name, macs in (("small", 3), ("big", 128)):
     assert sum(r["mac_table_count"] for r in rows) == macs == sum(len(r["mac_table"]) for r in rows), name
     assert m["uptime_str"] == "1d1h1m1s" and m["switch_caps"]["feature_caps"] == 0 and m["state"] == 2
     assert (m["root_switch"], rows[2]["stp_state"], rows[7]["stp_role"], rows[1]["stp_pathcost"]) == ("02:09:09:09:09:09", "disabled", "root", 200000)
+    there = [{"chassis_id": "02:09:09:09:09:08", "is_wired": True, "local_port_idx": 8, "local_port_name": "Port 8", "port_id": "Port 24", "port_descr": "Port 24"}]
+    assert (m["lldp_table"], m["if_table"][0].get("uplink_remote_port")) == ((there, 24) if name == "small" else ([], None)), name
     print(name, "read by dragoman:", len(body), "bytes,", macs, "addresses")
 c = identity.common("02:11:22:33:44:ff", "192.0.2.98", 1798243200, 90061)
 for k in ("anon_id", "hash_id", "service_mac", "connect_request_port", "uptime_str"):
@@ -93,3 +95,15 @@ for n in range(1500):
 print("1500 made-up configs read as agent/portcfg.py does,", refused, "of them refused")
 storm = parsed("switch.port.3.stormctrl.status=enabled\nswitch.port.3.stormctrl.type=rate\nswitch.port.3.stormctrl.bcast=100\nswitch.port.3.stormctrl.ucast=7\n")
 assert storm["ports"][2]["storm"] == [100, 0, 7] and "percent" in parsed("switch.port.3.stormctrl.status=enabled\nswitch.port.3.stormctrl.type=level\n")["no"]
+
+# setup.py --image: the file holds the Wi-Fi password and the update key, so nobody else on this computer may read it, not even where one lay before
+os.umask(0o022)
+with tempfile.TemporaryDirectory() as d:
+    for there in (False, True):
+        image = os.path.join(d, "settings.bin")
+        if there:
+            os.chmod(image, 0o644)
+        subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../tools/setup.py"), "--ssid", "lab", "--url", "http://192.0.2.1:8080/inform",
+                        "--uplink", "8", "--image", image], check=True, env={**os.environ, "WIFI_PASSWORD": "not-a-real-one", "UPDATE_KEY": "00" * 32})
+        assert b"not-a-real-one" in open(image, "rb").read() and os.stat(image).st_mode & 0o777 == 0o600, oct(os.stat(image).st_mode)
+print("settings image of tools/setup.py: for its owner only")

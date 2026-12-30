@@ -77,13 +77,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.answer(200, swos.encode(s.pages[page]).encode())
         s.posts.append(page)
         if page not in s.drop:
-            new = swos.decode(body)
-            s.pages[page] = new if isinstance(new, list) else {**s.pages[page], **new}
-            f, v = s.pages["fwd.b"], {e["i01"]: e["i02"] for e in s.pages["vlan.b"]}
-            # Which ports are cut off right now: strict, and not in their own default VLAN.
-            s.seen.append([i + 1 for i in range(10) if f["i15"][i] == 2 and not v.get(f["i18"][i], 0) >> i & 1])
+            self.keep(page, body)
             s.after(page)
         self.answer(200)
+
+    def keep(self, page, body):
+        s, new = self.server, swos.decode(body)
+        s.pages[page] = new if isinstance(new, list) else {**s.pages[page], **new}
+        f, v = s.pages["fwd.b"], {e["i01"]: e["i02"] for e in s.pages["vlan.b"]}
+        # Which ports are cut off right now: strict, and not in their own default VLAN.
+        s.seen.append([i + 1 for i in range(10) if f["i15"][i] == 2 and not v.get(f["i18"][i], 0) >> i & 1])
 
     do_POST = do_GET
 

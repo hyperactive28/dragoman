@@ -14,6 +14,7 @@ import urllib.parse
 
 import polled
 import portcfg
+import webread
 
 log = logging.getLogger("dragoman.rtlplayground")
 
@@ -86,6 +87,14 @@ def sanitize_port_name(name):
         return None
     safe = re.sub(r"[^A-Za-z0-9_.\-]", "_", cleaned)[:PORT_NAME_MAX]
     return safe or None
+
+
+def _read(resp):
+    """The whole body, up to webread's limit. Read with a limit, http.client says nothing about a body cut short."""
+    raw = webread.read(resp)
+    if resp.length:
+        raise http.client.IncompleteRead(raw, resp.length)
+    return raw
 
 
 def _extract_cookie(set_cookie_headers):
@@ -276,6 +285,39 @@ def _format_vlan_members(vid, cfg):
     return tokens
 
 
+def vlan_members(vlans_by_id):
+    """{VLAN: member tokens} as the switch has them. A Config names a port's untagged VLAN by its PVID, so it does not show a port
+    that is an untagged member of another VLAN too, or none of the VLAN of its PVID."""
+    out = {}
+    for vid, detail in vlans_by_id.items():
+        members = [(int(p), "") for p in detail.get("untagged_members") or []] + [(int(p), "t") for p in detail.get("tagged_members") or []]
+        out[vid] = tuple(f"{p}{t}" for p, t in sorted(members))
+    return out
+
+
+def written_vlans(commands):
+    """{VLAN: the member tokens it has after `commands`, None when they delete it}."""
+    out = {}
+    for words in (c.split() for c in commands):
+        if words[0] == "vlan":
+            out[int(words[1])] = None if words[2:] == ["d"] else tuple(words[2:])
+    return out
+
+
+def _hidden_changes(writes, members, uplink, protect):
+    """What `writes` ({VLAN: member tokens}) would change on a port in `protect`, or on the uplink's untagged VLANs, that two Configs
+    do not show: they have a port untagged in the VLAN of its PVID, and only there."""
+    out = []
+    for vid, tokens in sorted(writes.items()):
+        for token in sorted(set(members.get(vid, ())) ^ set(tokens), key=lambda t: int(t.rstrip("t"))):
+            port = int(token.rstrip("t"))
+            if port in protect or (port == uplink and not token.endswith("t")):
+                out.append(f"port {port} ({'RTLP_PROTECT' if port in protect else 'RTLP_UPLINK'}) would "
+                           f"{'join' if token in tokens else 'leave'} VLAN {vid} ({'tagged' if token.endswith('t') else 'untagged'}): its "
+                           "PVID and its untagged VLANs differ on the switch; make them the same there first")
+    return out
+
+
 def _used_vlans(cfg):
     vids = set()
     for p in cfg.ports.values():
@@ -286,11 +328,19 @@ def _used_vlans(cfg):
     return vids
 
 
-def plan_commands(want, live, *, uplink=None, up=frozenset(), protect=frozenset(), mgmt_vlan=1, sfp_ports=frozenset()):
+def plan_commands(want, live, *, uplink=None, up=frozenset(), protect=frozenset(), mgmt_vlan=1, sfp_ports=frozenset(),
+                  members=None, undo=None):
     """Compute (commands, refusals) to move RTLPlayground from `live` to `want`.
 
     Refuses the entire config when any protected port would change (using portcfg.protected()), when uplink has no link (`up` are
     the ports with one), when it would be disabled or lose its PoE, native VLAN or management VLAN, or when VLAN 1 / mgmt_vlan would have to be emptied.
+
+    `members` are the real ones of the VLANs (vlan_members()): a protected port or the uplink that is untagged in another VLAN than
+    that of its PVID is refused too, when a change would end that.
+
+    `undo` is given when `want` is what the switch ran before: {VLAN that the change wrote: its member tokens before, None when there
+    was no such VLAN}. Those VLANs are written again whatever `live` says of them, and no others. What is refused then only names
+    what stays, and everything else is put back.
     """
     refusals = portcfg.protected(want, live, set(protect or ()), "RTLP_PROTECT")
     sfp = set(sfp_ports or ())
@@ -316,7 +366,7 @@ def plan_commands(want, live, *, uplink=None, up=frozenset(), protect=frozenset(
 
     # Refuse emptying VLAN 1 or the active management VLAN while ports are still members on the switch.
     for vid in sorted(keep_vids):
-        if vid in live_vids and _format_vlan_members(vid, live) and not _format_vlan_members(vid, want):
+        if undo is None and vid in live_vids and _format_vlan_members(vid, live) and not _format_vlan_members(vid, want):
             refusals.append(f"refusing to remove all ports from VLAN {vid}")
 
     # The PVID cannot be taken away, so a port without an untagged VLAN would never read back as wanted.
@@ -324,18 +374,24 @@ def plan_commands(want, live, *, uplink=None, up=frozenset(), protect=frozenset(
         if p.native is None and idx in live.ports and live.ports[idx].native is not None:
             refusals.append(f"port {idx} would have no untagged VLAN, which RTLPlayground cannot do")
 
-    if refusals:
+    if undo is None:
+        writes = {vid: _format_vlan_members(vid, want) for vid in want_vids}
+        writes = {vid: tokens for vid, tokens in writes.items() if vid not in live_vids or tokens != _format_vlan_members(vid, live)}
+        gone = live_vids - want_vids - keep_vids
+    else:
+        writes = {vid: tokens for vid, tokens in undo.items() if tokens is not None}
+        gone = live_vids & {vid for vid, tokens in undo.items() if tokens is None}
+
+    if undo is None and members is not None and not refusals:
+        refusals = _hidden_changes({**writes, **dict.fromkeys(gone, ())}, members, uplink, set(protect or ()))
+    if refusals and undo is None:
         return [], refusals
 
     commands = []
 
     # 1. VLANs: create/update desired VLANs before deleting removed ones so ports never lose membership.
-    for vid in sorted(want_vids):
-        want_tokens = _format_vlan_members(vid, want)
-        live_tokens = _format_vlan_members(vid, live)
-        if vid not in live_vids or want_tokens != live_tokens:
-            if want_tokens:
-                commands.append(f"vlan {vid} " + " ".join(want_tokens))
+    for vid, tokens in sorted(writes.items()):
+        commands.append(" ".join(("vlan", str(vid), *tokens)))   # without a port, the firmware leaves the CPU port in it
 
     # 2. PVIDs
     for idx in sorted(want.ports):
@@ -368,12 +424,11 @@ def plan_commands(want, live, *, uplink=None, up=frozenset(), protect=frozenset(
         if have and None not in (p.poe, have.poe) and p.poe != have.poe:
             commands.append(f"poe port {idx} {'on' if p.poe else 'off'}")
 
-    # 5. Delete removed VLANs (VLAN 1 and mgmt_vlan are guarded above)
-    for vid in sorted(live_vids - want_vids):
-        if vid not in keep_vids:
-            commands.append(f"vlan {vid} d")
+    # 5. Delete removed VLANs (never VLAN 1 or mgmt_vlan, unless the change made them)
+    for vid in sorted(gone):
+        commands.append(f"vlan {vid} d")
 
-    return commands, []
+    return commands, refusals
 
 
 class Client:
@@ -400,9 +455,10 @@ class Client:
             headers["Content-Length"] = str(len(body))
         conn = self._conn()
         try:
-            conn.request(method, path, body=body, headers=headers)
-            resp = conn.getresponse()
-            raw = resp.read()
+            with webread.deadline(conn):
+                conn.request(method, path, body=body, headers=headers)
+                resp = conn.getresponse()
+                raw = _read(resp)
             status = resp.status
             location = resp.getheader("Location") or ""
             set_cookies = resp.headers.get_all("Set-Cookie") or []
@@ -425,13 +481,14 @@ class Client:
         body = urllib.parse.urlencode({"pwd": self.password}).encode("ascii")
         conn = self._conn()
         try:
-            conn.request("POST", "/login", body=body, headers={
-                "Content-Type": "application/x-www-form-urlencoded",
-                "Content-Length": str(len(body)),
-                "Connection": "close",
-            })
-            resp = conn.getresponse()
-            resp.read()
+            with webread.deadline(conn):
+                conn.request("POST", "/login", body=body, headers={
+                    "Content-Type": "application/x-www-form-urlencoded",
+                    "Content-Length": str(len(body)),
+                    "Connection": "close",
+                })
+                resp = conn.getresponse()
+                _read(resp)
             location = resp.getheader("Location") or ""
             set_cookies = resp.headers.get_all("Set-Cookie") or []
         except http.client.HTTPException as exc:

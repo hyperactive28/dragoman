@@ -448,7 +448,7 @@ client, and broadcast DHCP answers, still pass there.
   frame would let him in (seen on Linux 6.12; every version up to 0.12.0 locks without that). On a port 802.1X controls the
   list says who may authenticate ("802.1X", below). The lock is checked every cycle
   and put back after a network reload, so a port that a reload rebuilds is open for up to about 5 seconds. If an address
-  cannot be set the port is locked without it. A port with an empty list takes nothing in. The uplink is never locked.
+  cannot be set, as one the switch has itself, the port is locked without it. A port with an empty list takes nothing in. The uplink is never locked.
   The bridge holds an address on one port per VLAN: one listed for several ports counts on the first, with a note.
   Refused frames are not counted or reported.
 - BPDU guard (`stp_caps` BPDU_GUARD, 1; `switch.port.N.stp.bpdu_guard=enabled`; `switch/internal/loopguard`): a spanning
@@ -522,11 +522,25 @@ host and nobody else heard, by its counter. Otherwise, half way through the time
 back. 60 s is the shortest used.
 
 **An address in use on another port:** a host that authenticates by 802.1X moves here; one known by its address alone is refused until the
-other is gone. With port security on the port, only listed addresses may authenticate, and in `auto` it opens to the list
-instead of to everybody. An address port security allows on another port is refused.
+other is gone: until its link goes down or, with a small switch between it and the host, until its idle timeout, and then up to a minute more. Without an idle
+timeout that is never. A host let in on one port and then heard on a port 802.1X does not control takes its entry in the bridge along; the agent
+looks every 10 s, ends its session on the first port and lets it authenticate there again. With port security on the port, only listed addresses may authenticate, and in `auto` it opens to the list
+instead of to everybody. An address port security allows on another port is refused, and let out if it is in.
+A change to port security elsewhere, or to another port, ends no session; one to the servers, the assigned or fallback VLAN or the port's own mode or list does.
+
+**The switch's own addresses are no host's**, whatever the RADIUS server says, and get no fallback VLAN either: a host that had one would get what is
+sent to the switch. They are `mac`, the addresses of the bridge, of its ports and of the VLAN devices on it, and any other that has a permanent entry in
+the bridge's table. The list is read again when a link changes, and at least once a minute; a host that has one of them by then is out. The log
+says so, once in 10 minutes per port. A permanent entry is never replaced or removed. A virtual router's address (VRRP) is a host's like any
+other, also while the switch has a macvlan with it.
 
 Reported per port: `dot1x_mode` (`unknown`, `force_auth`, `force_unauth`, `auto`, `mac_based`) and `dot1x_status`
-(`disabled`, `authorized`, `unauthorized`), the words of `docs/cisco.md`. The secret is in `state.json` with the rest of the config (mode 0600) and in no log line.
+(`disabled`, `authorized`, `unauthorized`), the words of `docs/cisco.md`. A host that is in has
+its user name as `1x_identity` in its `mac_table` entries: the one in the server's answer (User-Name), because the host's own may be an anonymous
+outer identity, else the host's. FreeRADIUS sends the host's own name back and, set up to, the real one as a second User-Name: the one that is not the host's counts, and
+of two others neither. A name must be one line of printable UTF-8; if the server's is not, none is reported and the log says so without
+the name. For a host known by its address a name is reported only if the server gives one that is not the address. **UniFi Network 10.6.109 and 11.1.65 do not
+show it** (`docs/protocol.md`, "MAC table times"). The secret is in `state.json` with the rest of the config (mode 0600) and in no log line.
 
 Known limits: 802.1X without MACsec ties a session to an address, so somebody on the same port (behind the same hub) can use
 an authenticated host's address, or log it off with a forged EAPOL-Logoff. No accounting, no change of authorization (RFC 5176), no VLAN names.
@@ -544,6 +558,10 @@ way fails. Spanning tree does the switching; `option backup_uplink` names the po
 - The agent looks once a second whether both ports forward. That is a loop, and means that something between them does not
   pass spanning tree's frames on. After 3 s it shuts the backup port, reports it as `error_disabled` with reason 1, and opens
   it when the main uplink is gone or on Re-enable. It stays shut when the agent stops, and the next start opens it.
+- It also tries the port again by itself, as a gateway that restarts stops passing those frames for a while: 5 minutes after
+  shutting it, then after 10, 20 and 40 more. If both ports forward again the try ends within about a second. If they do not
+  for 60 s the port stays open, and only then does the controller hear that it is no longer shut. After four tries it stays
+  shut; the count starts over after an hour without a loop, or on Re-enable.
 
 **Before plugging it in**, give the port the same networks as the uplink and spanning tree edge off, with spanning tree on in
 the controller, and check that the path passes spanning tree's frames. A gateway in it may not take part itself: a UDM Pro
@@ -1016,6 +1034,16 @@ config, against UniFi Network 10.6.109, 2026-12-23. It has no switch chip, so th
   - Two cables to a plain bridge without spanning tree, aggregation removed and made: the two ports, looked at every 5 ms, never forwarded at
     the same time outside the bond.
   - An aggregation added on lower ports got the next free number and left the first one alone.
+- Restarts (2026-12-29, kernel 6.18.71, netifd 2026.12.23, controller 10.6.109): an aggregation of two ports with a Linux bond at the other end, and a DHCP client on a port in MAC
+  Address mode whose server puts it in VLAN 30.
+
+  | What | Traffic through the aggregation, both links bundled | The client's DHCP lease in VLAN 30 |
+  |---|---|---|
+  | Agent restarted, or killed; network reloaded | at the first look, 2 s after | 2.2 to 3.3 s after |
+  | Network restarted | 8.3 s after | 8.3 s after |
+  | Rebooted; power cut | 17.8 s after the kernel's start | 20.9 s after the kernel's start |
+
+  Each link then carried traffic alone after the reboot, the power cut and the network restart. Another port's VLAN and port security changed in UniFi did not end the client's session.
 - Routing, with firewall4 and dnsmasq added, configs from a stand-in for the controller, and hosts in network namespaces on the bridge:
   - reached: two routed networks each other, a network behind a next hop, and what is behind the transit, both ways; a management host a routed
     network by way of the gateway;
@@ -1040,11 +1068,17 @@ Linux 6.12 with a real bridge, OpenWrt's own netifd (58202c3d) and ubus, wpa_sup
 - EAP-TTLS and EAP-MD5 with the right password, a wrong one, a second host behind the same hub, logoff, a cable pulled; the port
   opened to all in `auto`; a known and an unknown address; the assigned VLAN, one that does not exist, its removal; the fallback
   VLAN both ways; the idle timeout with one and two hosts; a session renewed by the server's Session-Timeout; the server away and back.
+- User names (2026-12-29, FreeRADIUS 3.2.7 and wpa_supplicant 2.10, EAP-TTLS with PAP and the outer identity `anonymous@example.org`): with
+  `User-Name := &User-Name` in the inner server's `outer.session-state` (in its example config, commented out), the inner name is reported; without it the outer one.
 - The agent stopped, killed and started; netifd started without the agent: controlled ports had no VLAN. A host that was
   not in got no answer to a stream of pings during two network reloads, one of which rebuilt its port.
+- Hosts that move (2026-12-29, `go test`, with a RADIUS server made for the tests), every link staying up as with a small switch behind each port: with a password there and back
+  at once; by its address only after the idle timeout; back from a port without 802.1X within the 10 s of the check.
+- A host with a password and one known by its address, both in an assigned VLAN (2026-12-29, `go test`): no session ended by a change of another port's mode, VLANs, 802.1X or port
+  security, the switch's VLANs, or the port's own VLANs and idle timeout; both were back in that VLAN after the agent was stopped, killed or started with the ports made anew.
 - Attacks, none of which let anybody in. The reserved-address frames, the borrowed address and the RADIUS answers each had a control that did get in: LLDP, EAPOL and LACP frames from an unauthenticated host (with learning on
   they let it in), 4000 malformed EAPOL frames, forged EAPOL-Start, EAP Success from a host, a flood of
-  addresses, another host's address and the switch's own, and RADIUS answers with a wrong secret, without a Message-Authenticator, with a
+  addresses, another host's address and the switch's own (`mac`; the bridge's, a port's and a VLAN device's on 2026-12-28), and RADIUS answers with a wrong secret, without a Message-Authenticator, with a
   wrong one, for another request, and with the code changed.
 
 On the same switch with the four driver patches, OpenWrt main 7f6df9c, 2026-12-24. The agent took its config from a stand-in for the controller, and a host on
@@ -1074,6 +1108,7 @@ port that is full, and full speed (the sending host was the limit).
   stand-in that sends the same lines.
 - 802.1X with a password on a switch chip: the prompts were seen to come from a locked port and its frames to reach the agent, but no
   host logged in there. Nor against a controller, a UniFi gateway as the RADIUS server, or a Windows or macOS host.
+- An 802.1X host that moves to a port without 802.1X while its old port keeps the link, on a switch chip: whether the chip moves its entry as the bridge does.
 - A multicast router port on a switch.
 - PoE on any switch.
 - BPDU guard shutting a port of the switch: there it only recognised the BPDUs of the switch above, in a dry run. It shut

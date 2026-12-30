@@ -21,7 +21,7 @@ import portcfg
 
 EX_CONFIG = 78   # sysexits.h: configuration error
 # A variable with one of these prefixes that is not in SPEC is a typo or a leftover, never ignored silently.
-PREFIXES = ("DEVICE_", "PLC_", "CISCO_", "ROUTEROS_", "SWOS_", "TPLINK_", "HORACO_", "RTLP_", "JUNOS_", "FASTIRON_", "EDGESWITCH_", "SG350_", "SNMP_", "GS348T_", "CATALYST_", "EPC_", "CONTROLLER_", "HEARTBEAT_")
+PREFIXES = ("DEVICE_", "PLC_", "CISCO_", "ROUTEROS_", "SWOS_", "TPLINK_", "ZYXEL_", "HORACO_", "RTLP_", "JUNOS_", "FASTIRON_", "EDGESWITCH_", "SG200_", "SG350_", "SNMP_", "GS348T_", "CATALYST_", "EPC_", "NETGEAR_", "MOBILITYEXPRESS_", "LINUXBRIDGE_", "CONTROLLER_", "HEARTBEAT_")
 
 
 class Setting(NamedTuple):
@@ -113,6 +113,11 @@ def features(v):
         raise ValueError(f"unknown features {', '.join(unknown)} (known: {', '.join(sorted(capabilities.FEATURES))})")
 
 
+def ap_name(v):
+    if not re.fullmatch(r"[A-Za-z0-9_.-]{1,32}", v):
+        raise ValueError("must be 1-32 letters, digits, dots, dashes or underscores")
+
+
 def port_list(v):
     portcfg.expand_ports(v)
 
@@ -121,8 +126,24 @@ def routeros_ports(v):
     portcfg.expand_ports(v, bare=True)
 
 
+def linuxbridge_ports(v):
+    ports = v.split(",")
+    if (len(set(ports)) != len(ports) or len(ports) < 2 or
+            any(not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,14}", p) for p in ports)):
+        raise ValueError("list at least two distinct interface names, e.g. eth0,eth1")
+
+
 def port_numbers(v):
     portcfg.port_numbers(v)
+
+
+def nsdp_password(v):
+    try:
+        v.encode("ascii")
+    except UnicodeEncodeError:
+        raise ValueError("must be ASCII") from None
+    if len(v) > 19:
+        raise ValueError("must be at most 19 characters")
 
 
 def index_list(v):
@@ -166,15 +187,22 @@ SPEC = [
     Setting("STATE_DIR", "/state", "all", None,
             "Where the agent keeps its key, the controller's config texts, its message log, the heartbeat and the "
             "switch's pinned identity. Mount a volume here; it must be writable by the container's user (uid 1000)."),
-    Setting("DEVICE_BACKEND", "sim", "all", choice("sim", "cisco", "routeros", "swos", "tplink", "horaco", "rtlplayground", "junos", "fastiron", "edgeswitch", "sg350", "snmp", "engenius", "homeplug"),
-            "`homeplug` (read-only powerline pair, `docs/homeplug.md`), `sim` (a simulated switch with made-up traffic), `cisco` (a Catalyst, `docs/cisco.md`), `routeros` (a "
+    Setting("DEVICE_BACKEND", "sim", "all", choice("sim", "cisco", "routeros", "swos", "swos_full", "tplink", "zyxel", "netgear_web", "horaco", "rtlplayground", "junos", "fastiron", "edgeswitch", "sg350", "snmp", "engenius", "sg200", "netgear_nsdp",
+                                             "mobilityexpress", "linuxbridge", "homeplug"),
+            "`sim` (a simulated switch with made-up traffic), `cisco` (a Catalyst, `docs/cisco.md`), `routeros` (a "
             "MikroTik, `docs/routeros.md`), `swos` (a MikroTik on SwOS Lite, `docs/swos.md`), "
-            "`tplink` (a TP-Link Easy Smart, `docs/tplink.md`), `horaco` (a Horaco or the same switch under another brand, "
+            "`swos_full` (a MikroTik on full SwOS, `docs/swos_full.md`), "
+            "`homeplug` (a read-only powerline pair, `docs/homeplug.md`), "
+            "`tplink` (a TP-Link Easy Smart, `docs/tplink.md`), `zyxel` (a Zyxel GS1200, `docs/zyxel.md`), "
+            "`netgear_web` (a Netgear GS308Ev4, `docs/netgear_web.md`), `horaco` (a Horaco or the same switch under another brand, "
             "`docs/horaco.md`), `rtlplayground` (an RTL8372 or RTL8373 switch on RTLPlayground, `docs/rtlplayground.md`), "
             "`junos` (a Juniper EX or QFX, `docs/junos.md`), `fastiron` (a Brocade or Ruckus ICX, `docs/fastiron.md`), "
-            "`edgeswitch` (a Ubiquiti EdgeSwitch, `docs/edgeswitch.md`), `sg350` (a Cisco of the 350 and 550 series, "
-            "`docs/sg350.md`) or `snmp` (TP-Link Omada, Netgear "
-            "and others, read-only but for the GS348T and older Catalysts, `docs/snmp.md`)."),
+            "`edgeswitch` (a Ubiquiti EdgeSwitch, `docs/edgeswitch.md`), `sg200` (an eight-port Cisco SG200, read-only, "
+            "`docs/sg200.md`), `sg350` (a Cisco of the 350 and 550 series, "
+            "`docs/sg350.md`), `linuxbridge` (a Linux bridge, read-only, `docs/linuxbridge.md`), `snmp` (TP-Link Omada, Netgear "
+            "and others, read-only but for the GS348T and older Catalysts, `docs/snmp.md`), `netgear_nsdp` (a Netgear "
+            "ProSAFE Plus over NSDP, `docs/netgear-nsdp.md`) or `mobilityexpress` (an access point of a Cisco Mobility Express, "
+            "`docs/mobilityexpress.md`)."),
     Setting("DEVICE_MAC", None, "all", mac,
             "The device's identity. Use a Ubiquiti OUI (recent Protect releases refuse other prefixes and Network "
             "may follow) with the low three bytes derived from something stable, e.g. a hash of the switch's "
@@ -325,6 +353,9 @@ SPEC = [
             "Seconds between readings of the switch, for one with a slow CPU; `0` reads it before every inform."),
     Setting("ROUTEROS_UPLINK", None, "routeros", integer(0),
             "UniFi port number of the uplink (unset or `0`: the port the agent takes it to be).", empty_ok=True),
+    Setting("ROUTEROS_PROTECT", None, "routeros", port_numbers,
+            "UniFi port numbers the agent must never change, e.g. `1,5-7`: a config that would change anything on one is refused "
+            "whole (`docs/routeros.md`, \"Ports it must not change\").", empty_ok=True),
     Setting("ROUTEROS_ROLLBACK", "60", "routeros", integer(30, 600),
             "Seconds after which the switch undoes a change the agent has not confirmed (`docs/routeros.md`, "
             "\"Applying\")."),
@@ -336,22 +367,30 @@ SPEC = [
     Setting("ROUTEROS_REPIN", "0", "routeros", flag,
             "`1` replaces the pinned TLS certificate with what the switch presents next, once per start; unset it "
             "afterwards."),
-    # MikroTik SwOS Lite backend
-    Setting("SWOS_HOST", None, "swos", host, "The switch's management address.", required=True),
-    Setting("SWOS_PORT", "80", "swos", integer(1, 65535), "The port of its web page (HTTP only)."),
-    Setting("SWOS_USER", None, "swos", None, "Its login, `admin` on SwOS Lite.", required=True),
-    Setting("SWOS_PW", None, "swos", None, "Its password. Keep it in an env file.", secret=True, required=True),
+    # MikroTik SwOS Lite and full SwOS backends
+    Setting("SWOS_HOST", None, "swos_any", host, "The switch's management address.", required=True),
+    Setting("SWOS_PORT", "80", "swos_any", integer(1, 65535), "The port of its web page (HTTP only)."),
+    Setting("SWOS_USER", None, "swos_any", None, "Its login, `admin` on SwOS.", required=True),
+    Setting("SWOS_PW", None, "swos_any", None, "Its password. Keep it in an env file.", secret=True, required=True),
     Setting("SWOS_SFP", "2", "swos", integer(0, 48), "How many of its ports, the last ones, are SFP+ cages."),
-    Setting("SWOS_APPLY", "0", "swos", flag, "`1` applies the translated config; `0` only logs what differs."),
-    Setting("SWOS_UPLINK", None, "swos", integer(0),
+    Setting("SWOS_APPLY", "0", "swos_any", flag, "`1` applies the translated config; `0` only logs what differs."),
+    Setting("SWOS_UPLINK", None, "swos_any", integer(0),
             "Port number of the uplink, required with `SWOS_APPLY=1`: its untagged VLAN and link are never changed "
             "(unset or `0`: the port the agent takes it to be).", empty_ok=True),
-    Setting("SWOS_PROTECT", None, "swos", port_numbers,
+    Setting("SWOS_PROTECT", None, "swos_any", port_numbers,
             "Ports the agent must never change, e.g. `3,5-7`: a config that would change anything on one is refused whole "
-            "(`docs/swos.md`, \"Where the agent may run\").", empty_ok=True),
+            "(`docs/swos.md`, \"Where the agent may run\"; `docs/swos_full.md`, \"Changing the switch\").", empty_ok=True),
+    Setting("SWOS_POE_BUDGET", "0", "swos_full", integer(0, 10000),
+            "The switch's PoE budget in watts, from its data sheet (450 on a CRS328-24P-4S+), which shows PoE in the "
+            "controller; `0` leaves PoE out."),
+    Setting("SWOS_SHOW_VLANS", "0", "swos_full", flag,
+            "`1` tells the controller that the switch has VLANs, so its record can hold the VLANs of each port. A VLAN "
+            "changed there is only logged, unless `SWOS_APPLY=1`, which always tells it."),
+    # HomePlug pair, read only
     Setting("PLC_SNAPSHOT", None, "homeplug", None, "Read-only path to a fresh `plctool -m` snapshot.", required=True),
     Setting("PLC_FIRST", None, "homeplug", mac, "First adapter MAC (logical port 1).", required=True),
     Setting("PLC_SECOND", None, "homeplug", mac, "Second adapter MAC (logical port 2).", required=True),
+
     # TP-Link Easy Smart backend
     Setting("TPLINK_HOST", None, "tplink", host, "The switch's management address.", required=True),
     Setting("TPLINK_PORT", "80", "tplink", integer(1, 65535), "The port of its web page (HTTP only)."),
@@ -364,6 +403,58 @@ SPEC = [
             "Ports the agent must never change, e.g. `3,5-7`: a config that would change anything on one is refused whole "
             "(`docs/tplink.md`, \"Where the agent may run\").", empty_ok=True),
     Setting("TPLINK_APPLY", "0", "tplink", flag, "`1` applies the translated config; `0` only logs what differs."),
+    Setting("TPLINK_READ_ONLY", "0", "tplink", flag,
+            "`1` only shows the switch: the agent asks for its login and four pages, and refuses to send anything else. "
+            "The controller is offered no VLANs."),
+    # Zyxel GS1200 backend
+    Setting("ZYXEL_HOST", None, "zyxel", host, "The switch's management address.", required=True),
+    Setting("ZYXEL_PORT", "80", "zyxel", integer(1, 65535), "The port of its web page (HTTP only)."),
+    Setting("ZYXEL_PW", None, "zyxel", None,
+            "Its password. It is only scrambled on the network; keep it in an env file.", secret=True, required=True),
+    Setting("ZYXEL_UPLINK", None, "zyxel", integer(0, 48),
+            "Port number of the uplink: it never leaves a VLAN and its untagged one never changes. Unset or `0`, the agent shows "
+            "the port it takes it to be, and `ZYXEL_APPLY=1` is refused.", empty_ok=True),
+    Setting("ZYXEL_PROTECT", None, "zyxel", port_numbers,
+            "Ports the agent must never change, e.g. `3,5-7`: a config that would change anything on one is refused whole "
+            "(`docs/zyxel.md`, \"Where the agent may run\").", empty_ok=True),
+    Setting("ZYXEL_APPLY", "0", "zyxel", flag, "`1` applies the translated VLANs; `0` only logs what it would send."),
+    Setting("ZYXEL_READ_ONLY", "0", "zyxel", flag, "`1` only shows the switch: the controller is offered no VLANs."),
+    # Netgear NSDP backend (GS108PEv2, GS116Ev2, JGS516PE)
+    Setting("NETGEAR_NSDP_HOST", None, "netgear_nsdp", host, "The switch's management address.", required=True),
+    Setting("NETGEAR_NSDP_PORT", "63322", "netgear_nsdp", integer(1, 65535), "The switch's NSDP UDP port (63322)."),
+    Setting("NETGEAR_NSDP_CLIENT_PORT", "63321", "netgear_nsdp", integer(1, 65535),
+            "The local UDP port bound for NSDP requests/replies (63321). One agent per host/port."),
+    Setting("NETGEAR_NSDP_PW", None, "netgear_nsdp", nsdp_password,
+            "The switch's admin password (read-only runs require it too). ASCII, at most 19 characters. It is XOR-obfuscated on the wire; keep it in an env file.",
+            secret=True, required=True),
+    Setting("NETGEAR_NSDP_UPLINK", None, "netgear_nsdp", integer(1, 48),
+            "Port number of the uplink: its link and untagged VLAN are never changed.", required=True),
+    Setting("NETGEAR_NSDP_UPLINK_CHASSIS_MAC", None, "netgear_nsdp", mac,
+            "Optional: MAC address of the device directly connected to NETGEAR_NSDP_UPLINK (for example the upstream UniFi switch). "
+            "When set, the agent reports a synthetic LLDP neighbour on that port so the controller can place this switch in its topology; "
+            "the GS116Ev2/JGS516PE have no LLDP. Requires NETGEAR_NSDP_UPLINK_PORT_ID.", empty_ok=True),
+    Setting("NETGEAR_NSDP_UPLINK_PORT_ID", None, "netgear_nsdp", None,
+            "Optional: the upstream device's port id for the synthetic LLDP neighbour (for a UniFi switch, e.g. `Port 2`). "
+            "Required when NETGEAR_NSDP_UPLINK_CHASSIS_MAC is set.", empty_ok=True),
+    Setting("NETGEAR_NSDP_PROTECT", None, "netgear_nsdp", port_numbers,
+            "Ports the agent must never change, e.g. `3,5-7`: a config that would change anything on one is refused whole.",
+            empty_ok=True),
+    Setting("NETGEAR_NSDP_APPLY", "0", "netgear_nsdp", flag, "`1` applies the translated config; `0` only logs what differs."),
+    # Netgear GS308Ev4 backend
+    Setting("NETGEAR_WEB_HOST", None, "netgear_web", host, "The switch's management address.", required=True),
+    Setting("NETGEAR_WEB_PORT", "80", "netgear_web", integer(1, 65535), "The port of its web page (HTTP only)."),
+    Setting("NETGEAR_WEB_PW", None, "netgear_web", None,
+            "Its password. A hash of it is sent, over plain HTTP; keep it in an env file.", secret=True, required=True),
+    Setting("NETGEAR_WEB_UPLINK", None, "netgear_web", integer(1, 48),
+            "Port number of the uplink. The switch shows nothing the agent could tell it from.", required=True),
+    Setting("NETGEAR_WEB_SHOW_VLANS", "0", "netgear_web", flag,
+            "`1` tells the controller that the switch has VLANs, so its record can hold the VLANs of each port. A VLAN "
+            "changed there is only logged."),
+    Setting("NETGEAR_WEB_PROTECT", None, "netgear_web", port_numbers,
+            "Ports the agent must never change, e.g. `3,5-7`: a config that would change anything on one is refused whole.",
+            empty_ok=True),
+    Setting("NETGEAR_WEB_APPLY", "0", "netgear_web", flag,
+            "`1` applies VLANs, port names and ports switched on or off; `0` only shows the switch."),
     # Horaco backend
     Setting("HORACO_HOST", None, "horaco", host, "The switch's management address.", required=True),
     Setting("HORACO_PORT", "80", "horaco", integer(1, 65535), "The port of its web page (HTTP only)."),
@@ -381,6 +472,9 @@ SPEC = [
             "would send."),
     Setting("HORACO_READ_ONLY", "0", "horaco", flag,
             "`1` only shows the switch: the controller is offered no VLANs, and its config is compared and logged."),
+    Setting("HORACO_SHOW_VLANS", "0", "horaco", flag,
+            "`1` with `HORACO_READ_ONLY=1` tells the controller that the switch has VLANs, so its record can hold the VLANs of each port. "
+            "A VLAN changed there is only logged."),
     Setting("HORACO_STP", "0", "horaco", flag,
             "`1` lets the controller set spanning tree: on or off, the bridge priority and edge ports. The switch passes nothing on for "
             "half a minute when it starts (`docs/horaco.md`, \"Spanning tree\")."),
@@ -446,6 +540,39 @@ SPEC = [
     Setting("FASTIRON_REPIN", "0", "fastiron", flag,
             "`1` replaces the pinned SSH host key with what the switch presents next, once per start; unset it "
             "afterwards."),
+    # Linux bridge backend
+    Setting("LINUXBRIDGE_HOST", None, "linuxbridge", host, "The bridge host's address or name.", required=True),
+    Setting("LINUXBRIDGE_PORT", "22", "linuxbridge", integer(1, 65535), "Its SSH port."),
+    Setting("LINUXBRIDGE_USER", None, "linuxbridge", None, "The account with a forced snapshot command.", required=True),
+    Setting("LINUXBRIDGE_KEY_FILE", "/run/secrets/linuxbridge", "linuxbridge", None,
+            "Dedicated SSH private key. Mount it read-only, mode `0400` or `0600` (`docs/linuxbridge.md`)."),
+    Setting("LINUXBRIDGE_REPIN", "0", "linuxbridge", flag,
+            "`1` replaces the pinned SSH host key once on the next connection. Unset it afterwards."),
+    Setting("LINUXBRIDGE_CHASSIS", None, "linuxbridge", mac,
+            "The bridge's own LLDP chassis MAC, checked at every read. Must differ from `DEVICE_MAC`.", required=True),
+    Setting("LINUXBRIDGE_PORTS", None, "linuxbridge", linuxbridge_ports,
+            "All physical bridge members in UniFi port order, e.g. `eth0,eth1`.", required=True),
+    Setting("LINUXBRIDGE_UPLINK", None, "linuxbridge", integer(1),
+            "Uplink port number, counting from 1 in `LINUXBRIDGE_PORTS`. Its clients are omitted.", required=True),
+    Setting("LINUXBRIDGE_NATIVE_VLAN", None, "linuxbridge", integer(1, 4094),
+            "VLAN to report for every address learned on the base bridge, also from a tagged VLAN that has no VLAN interface "
+            "there (`docs/linuxbridge.md`). Omit to show only addresses learned on VLAN interfaces."),
+
+    # Cisco eight-port SG200 backend
+    Setting("SG200_HOST", None, "sg200", ipv4, "The switch's management IPv4 address. HTTP on a trusted network only.", required=True),
+    Setting("SG200_PORT", "80", "sg200", integer(1, 65535), "Its HTTP port."),
+    Setting("SG200_USER", None, "sg200", None, "The login used with `tools/sg200-login.py`.", required=True),
+    Setting("SG200_LOGIN_FILE", "/run/secrets/sg200.json", "sg200", None,
+            "The private file from `tools/sg200-login.py`. Mount it read-only (`docs/sg200.md`)."),
+    Setting("SG200_CHASSIS", None, "sg200", mac,
+            "The MAC on System Summary. Checked at every read, distinct from `DEVICE_MAC`.", required=True),
+    Setting("SG200_READ_EVERY", "60", "sg200", integer(30, 300), "Seconds between reads (30-300)."),
+    Setting("SG200_POE", "0", "sg200", flag, "`1` shows PoE on the SG200-08P. The agent cannot change it."),
+    Setting("SG200_UPLINK", None, "sg200", integer(1, 8), "Local uplink port, 1-8. Addresses learned here are left out of the client list.", required=True),
+    Setting("SG200_UPLINK_MAC", None, "sg200", mac, "Optional MAC of the neighbouring switch, for the topology map."),
+    Setting("SG200_UPLINK_PORT", None, "sg200", integer(1), "Port on that neighbour. Set with `SG200_UPLINK_MAC`."),
+    Setting("SG200_UPLINK_SOURCE", None, "sg200", mac, "The address to look for on the uplink if the neighbour sends from a different MAC."),
+    Setting("SG200_UPLINK_VLAN", "1", "sg200", integer(1, 4094), "The VLAN on which to look for that address."),
     # Cisco 350 and 550 series backend
     Setting("SG350_HOST", None, "sg350", host, "The switch's management address.", required=True),
     Setting("SG350_PORT", "22", "sg350", integer(1, 65535), "Its SSH port."),
@@ -506,7 +633,7 @@ SPEC = [
     Setting("EPC_EMAIL", None, "engenius", None, "EPC login email.", required=True),
     Setting("EPC_PASSWORD", None, "engenius", None, "EPC login password.", secret=True, required=True),
     Setting("EPC_TIMEZONE", "UTC", "engenius", None, "Timezone header sent to `/api/v1/user/auth`."),
-    Setting("EPC_TLS_PIN", "0", "engenius", flag, "`1` pins a self-signed TLS certificate on first use (`pin.py`) instead of validating against system CAs."),
+    Setting("EPC_TLS_PIN", "0", "engenius", flag, "`1` pins a self-signed TLS certificate on first use (`pin.py`) instead of validating against system CAs. Needs an `https://` `EPC_URL`."),
     Setting("EPC_REPIN", "0", "engenius", flag, "`1` replaces the pinned TLS certificate once per start (when `EPC_TLS_PIN=1`); unset it afterwards."),
     Setting("EPC_AP_MAC", None, "engenius", mac, "Target AP MAC address on EPC (recommended when EPC manages multiple APs).", empty_ok=True),
     Setting("EPC_AP_ID", None, "engenius", None, "Target AP ID on EPC (alternative to `EPC_AP_MAC`).", empty_ok=True),
@@ -521,7 +648,7 @@ SPEC = [
             "Its read-only SNMPv2c community. It travels in clear text; keep it in an env file.", secret=True,
             required=True),
     Setting("SNMP_PORTS", "auto", "snmp", index_list,
-            "`auto` (every Ethernet interface but a Catalyst's `Fa0`, in the switch's order) or interface numbers (ifIndex), UniFi port 1 "
+            "`auto` (every Ethernet interface but a Catalyst's `Fa0` and VLAN interfaces, in the switch's order) or interface numbers (ifIndex), UniFi port 1 "
             "first, e.g. `1-24,49-52`. The agent logs the map it uses."),
     Setting("SNMP_UPLINK", None, "snmp", integer(0),
             "UniFi port number of the uplink (unset or `0`: the port the agent takes it to be).", empty_ok=True),
@@ -557,12 +684,30 @@ SPEC = [
             "Ports that must never change, e.g. `3,5-7`: a config that would change one is refused.", empty_ok=True),
     Setting("CATALYST_MAX_PORTS", "8", "snmp", integer(1, 52),
             "Refuse a config that changes the untagged VLAN, the kind (access or trunk) or the state of more ports than this at once."),
+    # Cisco Mobility Express backend (one access point, read-only)
+    Setting("MOBILITYEXPRESS_HOST", None, "mobilityexpress", host,
+            "The Mobility Express's own address (its web page's), not the access point's.", required=True),
+    Setting("MOBILITYEXPRESS_PORT", "22", "mobilityexpress", integer(1, 65535), "Its SSH port."),
+    Setting("MOBILITYEXPRESS_USER", None, "mobilityexpress", None,
+            "Its login (`docs/mobilityexpress.md`).", required=True),
+    Setting("MOBILITYEXPRESS_PW", None, "mobilityexpress", None, "Its password. Keep it in an env file.", secret=True,
+            required=True),
+    Setting("MOBILITYEXPRESS_AP", None, "mobilityexpress", ap_name,
+            "The access point this agent shows, by its name in `show ap summary`. Each one needs an agent of its own.",
+            required=True),
+    Setting("MOBILITYEXPRESS_APPLY", "0", "mobilityexpress", flag,
+            "`1` sets the channel, width and power of the access point's radios as the controller has them, and blinks its LED; `0` "
+            "only logs what it would send."),
+    Setting("MOBILITYEXPRESS_REPIN", "0", "mobilityexpress", flag,
+            "`1` replaces the pinned SSH host key with what the Mobility Express presents next, once per start; unset it "
+            "afterwards."),
 ]
 
 BY_NAME = {s.name: s for s in SPEC}
-SCOPES = {"all": "all", "real": "all but sim", "sim": "sim", "homeplug": "homeplug", "cisco": "cisco", "routeros": "routeros",
-          "swos": "swos", "tplink": "tplink", "horaco": "horaco", "rtlplayground": "rtlplayground", "junos": "junos", "fastiron": "fastiron", "edgeswitch": "edgeswitch", "sg350": "sg350",
-          "snmp": "snmp", "engenius": "engenius", "image": "health check"}
+SCOPES = {"all": "all", "real": "all but sim", "sim": "sim", "cisco": "cisco", "routeros": "routeros",
+          "swos": "swos", "swos_full": "swos_full", "swos_any": "swos, swos_full", "tplink": "tplink", "zyxel": "zyxel", "netgear_web": "netgear_web", "horaco": "horaco", "rtlplayground": "rtlplayground", "junos": "junos", "fastiron": "fastiron", "edgeswitch": "edgeswitch", "sg350": "sg350",
+          "sg200": "sg200", "netgear_nsdp": "netgear_nsdp", "snmp": "snmp", "engenius": "engenius",
+          "mobilityexpress": "mobilityexpress", "linuxbridge": "linuxbridge", "homeplug": "homeplug", "image": "health check"}
 
 
 # --- checking ----------------------------------------------------------------------------------------------------
@@ -593,7 +738,8 @@ def validate(env):
 
     for s in SPEC:
         value = env.get(s.name)
-        runs = s.scope in ("all", "image", backend) or (s.scope == "real" and backend != "sim")
+        runs = s.scope in ("all", "image", backend) or (s.scope == "real" and backend != "sim") \
+            or (s.scope == "swos_any" and backend in ("swos", "swos_full"))
         if value is None:
             if s.required and runs:
                 errors.append(f"{s.name}: required with DEVICE_BACKEND={backend}")
@@ -602,7 +748,9 @@ def validate(env):
             warnings.append(f"{s.name}: ignored with DEVICE_BACKEND={backend}")
             continue
         if value == "":
-            if not s.empty_ok:
+            if s.name == "SWOS_PW" and backend == "swos_full":   # SwOS ships without one, and reading must not need a change
+                warnings.append("SWOS_PW: empty; anybody who reaches the switch can change it, so set a password there")
+            elif not s.empty_ok:
                 errors.append(f"{s.name}: set but empty; remove it to use the default"
                               + (f" ({s.default})" if s.default else ""))
             continue
@@ -653,14 +801,31 @@ def validate(env):
         count = len(portcfg.expand_ports(env[ports], bare=backend == "routeros"))
         if int(env.get(up) or 0) > count:
             errors.append(f"{up}={env[up]}: not a port in {ports} (1-{count})")
+        if backend == "routeros" and any(p > count for p in portcfg.port_numbers(env.get("ROUTEROS_PROTECT", ""))):
+            errors.append(f"ROUTEROS_PROTECT={env['ROUTEROS_PROTECT']}: names a port that is not in ROUTEROS_PORTS (1-{count})")
     if backend == "routeros" and env.get("ROUTEROS_READ_ONLY") == "1":
         for name in ("ROUTEROS_APPLY", "ROUTEROS_ALLOW_REBOOT"):
             if env.get(name) == "1":
                 errors.append(f"{name}=1: not possible with ROUTEROS_READ_ONLY=1")
         if int(env.get("ROUTEROS_POE") or 0):
             errors.append(f"ROUTEROS_POE={env['ROUTEROS_POE']}: not possible with ROUTEROS_READ_ONLY=1")
-    if backend == "swos" and env.get("SWOS_APPLY") == "1" and not int(env.get("SWOS_UPLINK") or 0):
+    if backend in ("swos", "swos_full") and env.get("SWOS_APPLY") == "1" and not int(env.get("SWOS_UPLINK") or 0):
         errors.append("SWOS_UPLINK: required with SWOS_APPLY=1 (nothing on SwOS undoes a change that cuts the agent off)")
+    if backend == "tplink" and env.get("TPLINK_READ_ONLY") == "1" and env.get("TPLINK_APPLY") == "1":
+        errors.append("TPLINK_APPLY=1: not possible with TPLINK_READ_ONLY=1")
+    if backend == "zyxel" and env.get("ZYXEL_APPLY") == "1":
+        if not int(env.get("ZYXEL_UPLINK") or 0):
+            errors.append("ZYXEL_UPLINK: required with ZYXEL_APPLY=1 (nothing on the switch undoes a change that cuts the agent off)")
+        if env.get("ZYXEL_READ_ONLY") == "1":
+            errors.append("ZYXEL_APPLY=1: not possible with ZYXEL_READ_ONLY=1")
+    if backend == "swos_full" and env.get("SWOS_APPLY") == "1":
+        warnings.append("SWOS_APPLY=1: changing a switch on full SwOS is only tried on one switch (docs/swos_full.md)")
+    if backend == "netgear_nsdp":
+        chassis = bool(env.get("NETGEAR_NSDP_UPLINK_CHASSIS_MAC"))
+        port_id = bool(env.get("NETGEAR_NSDP_UPLINK_PORT_ID"))
+        if chassis != port_id:
+            errors.append("NETGEAR_NSDP_UPLINK_CHASSIS_MAC and NETGEAR_NSDP_UPLINK_PORT_ID: set both together "
+                          "(synthetic LLDP needs the upstream MAC and its port id)")
     if backend == "horaco" and env.get("HORACO_APPLY") == "1":
         if not int(env.get("HORACO_UPLINK") or 0):
             errors.append("HORACO_UPLINK: required with HORACO_APPLY=1 (nothing on the switch undoes a change that cuts the agent off)")
@@ -675,6 +840,11 @@ def validate(env):
             errors.append("RTLP_UPLINK: required with RTLP_APPLY=1 (nothing on the switch undoes a change that cuts the agent off)")
         if env.get("RTLP_READ_ONLY") == "1":
             errors.append("RTLP_APPLY=1: not possible with RTLP_READ_ONLY=1")
+    if backend == "engenius" and urllib.parse.urlsplit(env["EPC_URL"]).scheme == "http":
+        if env.get("EPC_TLS_PIN") == "1":
+            errors.append("EPC_TLS_PIN=1: not possible with an http:// EPC_URL, which has no certificate to pin")
+        else:
+            warnings.append("EPC_URL: http:// sends the EPC login in clear text; use https:// if the EPC controller has it")
     for name in ("EDGESWITCH", "FASTIRON", "SG350"):
         if backend == name.lower() and env.get(f"{name}_APPLY") == "1":
             if not int(env.get(f"{name}_UPLINK") or 0):
@@ -682,7 +852,22 @@ def validate(env):
                               "the agent off)")
             if env.get(f"{name}_READ_ONLY") == "1":
                 errors.append(f"{name}_APPLY=1: not possible with {name}_READ_ONLY=1")
-    if backend in ("routeros", "swos", "tplink", "horaco", "rtlplayground", "junos", "fastiron", "edgeswitch", "sg350", "snmp"):
+    if backend == "linuxbridge":
+        if env["LINUXBRIDGE_CHASSIS"].lower() in ("00:00:00:00:00:00", env["DEVICE_MAC"].lower()):
+            errors.append("LINUXBRIDGE_CHASSIS: expected a nonzero MAC distinct from DEVICE_MAC")
+        if int(env["LINUXBRIDGE_UPLINK"]) > len(env["LINUXBRIDGE_PORTS"].split(",")):
+            errors.append("LINUXBRIDGE_UPLINK: not a port in LINUXBRIDGE_PORTS")
+    if backend == "sg200":
+        if env["SG200_CHASSIS"].lower() == env["DEVICE_MAC"].lower():
+            errors.append("SG200_CHASSIS: give the agent a DEVICE_MAC different from the switch's own MAC")
+        if bool(env.get("SG200_UPLINK_MAC")) != bool(env.get("SG200_UPLINK_PORT")):
+            errors.append("SG200_UPLINK_MAC and SG200_UPLINK_PORT: set both or neither")
+        for name in ("SG200_UPLINK_MAC", "SG200_UPLINK_SOURCE"):
+            if env.get(name, "").lower() in (env["DEVICE_MAC"].lower(), env["SG200_CHASSIS"].lower()):
+                errors.append(f"{name}: expected an address of the neighbouring switch")
+        if not env.get("SG200_UPLINK_MAC") and (env.get("SG200_UPLINK_SOURCE") or env.get("SG200_UPLINK_VLAN")):
+            errors.append("SG200_UPLINK_SOURCE and SG200_UPLINK_VLAN need SG200_UPLINK_MAC and SG200_UPLINK_PORT")
+    if backend in ("routeros", "swos", "swos_full", "tplink", "zyxel", "netgear_web", "horaco", "rtlplayground", "junos", "fastiron", "edgeswitch", "sg200", "sg350", "snmp", "netgear_nsdp", "mobilityexpress", "linuxbridge"):
         can = OPTIONAL.get(backend, frozenset())
         off = sorted({f for f in env.get("DEVICE_FEATURES_OFF", "").split(",") if f} - can)
         if off:
@@ -699,6 +884,12 @@ def validate(env):
                 errors.append(f"SNMP_UPLINK: required with {name}_CONTROL=1 (the port that is never cut off)")
         if env.get("GS348T_CONTROL") == env.get("CATALYST_CONTROL") == "1":
             errors.append("GS348T_CONTROL and CATALYST_CONTROL: set only one")
+    if backend == "mobilityexpress":
+        import identity
+        model = env.get("DEVICE_MODEL", BY_NAME["DEVICE_MODEL"].default)
+        if model in identity.MODELS:
+            errors.append(f"DEVICE_MODEL={model}: a switch; an access point needs an access point's model, such as U7HD "
+                          "(docs/mobilityexpress.md)")
     if backend != "sim":
         import controller_api
         if env.get("CONTROLLER_URL"):
@@ -749,6 +940,19 @@ def check_or_exit(env=None, out=sys.stderr):
         problem = check_state_dir(env.get("STATE_DIR", BY_NAME["STATE_DIR"].default))
         if problem:
             errors.append(problem)
+        if env.get("DEVICE_BACKEND") == "linuxbridge":
+            import linuxbridge
+            try:
+                linuxbridge.private_key(env.get("LINUXBRIDGE_KEY_FILE", BY_NAME["LINUXBRIDGE_KEY_FILE"].default))
+            except ValueError as exc:
+                errors.append(str(exc))
+        if env.get("DEVICE_BACKEND") == "sg200":
+            import sg200_web
+            try:
+                sg200_web.load_login(env.get("SG200_LOGIN_FILE", BY_NAME["SG200_LOGIN_FILE"].default), env["SG200_HOST"],
+                                     int(env.get("SG200_PORT", BY_NAME["SG200_PORT"].default)), env["SG200_USER"])
+            except ValueError as exc:
+                errors.append(str(exc))
     for w in warnings:
         print(f"settings: warning: {w}", file=out)
     if errors:

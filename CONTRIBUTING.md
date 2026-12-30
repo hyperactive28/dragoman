@@ -40,8 +40,8 @@ needs no switch and no controller (`docs/testing.md`). To try the agent against 
 - **What you ran it on.** For anything that touches a switch or a controller, the pull request says which switch
   and firmware, which controller and version, and what you saw. The backend's doc records it the same way. If you
   could not test something on hardware, say so: it can still be merged, marked as not proven.
-- **The README's tables.** A new backend gets a row in "Does it work with my switch?", and one that changes the switch a
-  column in "Features". `tests/test_readme.py` compares both with the code.
+- **The tables.** A new backend gets a row in the README's "Does it work with my switch?", marked *(next release)* until it is
+  in one, and one that changes the switch a column in `docs/features.md`. `tests/test_readme.py` compares both with the code.
 - **Honest claims.** A backend claims a feature to the controller (`features` in its class) only when the switch
   really does it, including undoing it when the setting goes back to default. Claiming something so that a
   control appears in the UI, when it does nothing on the switch, will not be merged.
@@ -76,6 +76,7 @@ they are what the protocol docs record.
 | `tests/` | unit tests, the replay harness `replay.py` with recorded controller sequences in `fixtures/replay/` (`docs/testing.md`) |
 | `docs/` | a guide for each switch, and `deploy.md` (running the container), `protocol.md` (what UniFi and the agent say to each other), `backends.md` (adding a backend), `accesspoint.md` (showing an access point), `seed.md` (the first push), `testing.md` |
 | `examples/` | `one-switch.yaml` (the README's quick start), `compose.yaml` (two Catalysts) with their settings files, and a settings file for each other backend |
+| `unraid/`, `ca_profile.xml` | the template for Unraid's Community Applications and its icon; the publisher file it wants in the root (`docs/unraid.md`) |
 | `.github/workflows/ci.yml` | unit tests, the image (amd64, arm64) and the on-switch agent's tests and builds (MIPS, ARM) on every push; a `v*.*.*` tag publishes the image and attaches the on-switch binaries to the release |
 | `.github/workflows/lab-stack.yml` | `tools/lab-stack.py` on a GitHub runner, started by hand (`docs/testing.md`, "Stack test") |
 | `NOTICE` | material taken from other projects, with their licences |
@@ -95,20 +96,23 @@ In `agent/`, each module says at its top what it does:
 
 `docs/backends.md` is the checklist. The agent around the backend (inform, adoption, capability claims) stays the
 same, so a backend is mostly translators plus a way to read the switch's state. **Any other switch is welcome** (Aruba,
-Arista, Zyxel, Dell and so on). A backend may start on a virtual switch, or read-only, as long as its doc says so
+Arista, Dell and so on). A backend may start on a virtual switch, or read-only, as long as its doc says so
 at the top. These exist and need somebody with the hardware:
 
-- **MikroTik RouterOS 7** exists, and has made changes on a virtual MikroTik only (`docs/routeros.md`): reports from real
+- **MikroTik RouterOS 7** exists, and has changed no more than one port's VLAN on a physical one (`docs/routeros.md`): reports from real
   switches, trying its PoE (`ROUTEROS_POE`), and isolation and storm control, are what it needs next.
-- **MikroTik SwOS Lite** (`docs/swos.md`) and **TP-Link Easy Smart** (`docs/tplink.md`) have each run on one switch: reports from
-  other models are what they need next.
-- **Horaco** and the same switches under other brands (`docs/horaco.md`): showing has run on one HC-SWTGW218AS, changing on the
-  vendors' firmware in an emulator only. A dry run on a physical one comes first, then writing on a port that does not matter, and
-  reports from other models. PoE is missing.
+- **MikroTik SwOS Lite** (`docs/swos.md`), **full SwOS** (`docs/swos_full.md`) and **TP-Link Easy Smart** (`docs/tplink.md`) have each
+  run on one switch: reports from other models are what they need next.
+- **Zyxel GS1200** (`docs/zyxel.md`) has run on one GS1200-8: reports from a GS1200-5 and from other firmware are what it needs next.
+- **Netgear GS308Ev4** (`docs/netgear_web.md`) is shown only, and has run on one switch: a report from newer firmware, the Advanced 802.1Q
+  mode and changing VLANs are what it needs next.
+- **Horaco** and the same switches under other brands (`docs/horaco.md`): showing and changing VLANs have run on one
+  HC-SWTGW218AS, showing on a GoodTop GT-ST018M too. Reports from other models come next, and VLAN changes on firmware V200.x. PoE is missing.
 - **Juniper EX and QFX** has run on a virtual Juniper only (`docs/junos.md`): a report of what it reads from a physical switch
   comes first.
 - **Brocade and Ruckus ICX** (`docs/fastiron.md`): showing has run on one ICX7250, changing on a simulated switch only. A report of a
   change on a real one, on a port that does not matter, comes first, then link aggregation and port speeds.
+- **Cisco SG200-08P** (`docs/sg200.md`) reads one real switch on 1.0.8.3. Reports from the SG200-08 and from an SG200-08P delivering power would help. Keep login files and raw pages private.
 - **Cisco SG350** and the rest of the 350 and 550 series (`docs/sg350.md`): written from the command reference, run on a simulated switch only. A
   read-only report from a real one comes first.
 - **Ubiquiti EdgeSwitch** (`docs/edgeswitch.md`): VLANs and most port settings work on one ES-16-XG. Reports from other models come first,
@@ -118,6 +122,9 @@ at the top. These exist and need somebody with the hardware:
 - **TP-Link Omada and Netgear** are shown read-only over SNMP (`docs/snmp.md`), so far on two Netgear GS348T. That model can be
   changed too, as an option (`docs/gs348t.md`). Reports from other models come first. Setting VLANs on them needs somebody with
   the switch, to see what each model accepts and what undoes a change that cuts the agent off.
+- **Linux bridge** (`docs/linuxbridge.md`) is shown only, and has run on one Firewalla Gold SE, with the learned addresses left out.
+  Reports from other Linux hosts come first, above all from a plain two-port bridge: where does Network place the bridge and its
+  clients? Then come ideas for how VLAN-aware bridges, bonds and virtual ports should look in UniFi.
 - **A Catalyst from its own Guest Shell** (`docs/guestshell.md`) is an experiment that has run on no switch: the output of
   `dragoman-guestshell -probe` from a 3650 or 3850 is the first thing it needs.
 - **Unmanaged switches with an ESP32** (`docs/esp32.md`) is an experiment on one TL-SG108. The chip's ID and a copy of its settings memory from other cheap switches
